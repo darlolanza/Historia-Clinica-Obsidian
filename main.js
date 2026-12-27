@@ -2787,6 +2787,25 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     };
 
     const scoped = items.filter(i => i.data.type !== "medical_summary").filter(inScope);
+    // Read explicitly categorized clinical notes, including those without plugin type.
+    const extraNotes = [];
+    const folders = ["04_internaciones", "05_cirugias", "06_diagnosticos", "09_vacunas"];
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      const relative = file.path.startsWith(base + "/") ? file.path.slice(base.length + 1) : "";
+      if (!relative || !folders.includes(relative.split("/")[0]) || /(?:^|\/)README\.md$/i.test(relative)) continue;
+      if (items.some(i => i.path === file.path)) continue;
+      const data = { ...(this.app.metadataCache.getFileCache(file)?.frontmatter || {}) };
+      if (data.type === "medical_summary") continue;
+      const body = (await this.app.vault.cachedRead(file)).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+      const item = { file, path: file.path, name: file.basename, data, body };
+      if (scope === "all" || (data.condition && inScope(item))) extraNotes.push(item);
+    }
+    const allClinical = [...scoped, ...extraNotes];
+    const dateOf = i => i.data.fecha_clinica || i.data.date || "";
+    const cell = v => String(v ?? "—").replace(/\|/g, "&#124;").replace(/\r?\n/g, " ").trim() || "—";
+    const table = (headers, rows) => ["| " + headers.join(" | ") + " |", "| " + headers.map(() => "---").join(" | ") + " |", ...rows.map(row => "| " + row.map(cell).join(" | ") + " |"), ""];
+    const numeric = v => typeof v === "number" ? (Number.isFinite(v) ? v : null) : typeof v === "string" && /^[+-]?\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v) : null;
+    const spark = values => { const min = Math.min(...values), max = Math.max(...values); return values.map(v => "▁▂▃▄▅▆▇█"[max === min ? 3 : Math.round(7 * (v-min)/(max-min))]).join(""); };
     const sourceLink = i => `[[${i.path}|Registro original]]`;
     const clinicalBody = i => String(i.body || "").trim();
     const detail = i => [sourceLink(i), clinicalBody(i)].filter(Boolean).join("\n\n");
@@ -2820,6 +2839,21 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       ""
     ];
 
+    lines.push("## Clasificaciones CIE-10 documentadas", "Los códigos pueden corresponder a síntomas, hallazgos o diagnósticos. Una asignación propuesta no confirma un diagnóstico.", "");
+    const codes = allClinical.flatMap(i => cie10Entries(i.data).map(c => [c.code, c.label, c.status || "Sin verificar", dateOf(i) || "Sin fecha", sourceLink(i)]));
+    if (codes.length) lines.push(...table(["Código", "Descripción", "Estado", "Fecha", "Fuente"], codes));
+    else lines.push("No se encontraron clasificaciones en los registros incluidos.", "");
+    lines.push("## Antecedentes y documentación clínica", "Transcripción de notas categorizadas; no implica confirmación ni vigencia de todos los antecedentes.", "");
+    for (const [folder, label] of [["06_diagnosticos","Diagnósticos y antecedentes"],["05_cirugias","Cirugías"],["04_internaciones","Internaciones"],["09_vacunas","Vacunación"]]) {
+      const records = allClinical.filter(i => i.path.startsWith(base + "/" + folder + "/"));
+      lines.push("### " + label, "");
+      if (!records.length) lines.push("Sin registros localizados en este alcance.", "");
+      for (const i of records) lines.push("#### " + (i.data.title || i.name), dateOf(i) || "Fecha no documentada", "", detail(i), "");
+    }
+    lines.push("### Alergias", "");
+    const allergies = allClinical.filter(i => /^(allergy|alergia)$/i.test(String(i.data.type || i.data.tipo || "")) || /(?:^|[-_ ])alergias?(?:[-_ .]|$)/i.test(i.name) || i.data.allergies || i.data.alergias);
+    if (allergies.length) for (const i of allergies) lines.push("- " + (i.data.title || i.name) + " — " + sourceLink(i), String(i.data.allergies || i.data.alergias || ""), clinicalBody(i), "");
+    else lines.push("Sin información identificada por este generador. No equivale a ausencia de alergias.", "");
     if (opts.includeActiveMeds !== false) {
       lines.push(
         "## Medicación activa",
@@ -2845,13 +2879,24 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     }
 
     if (opts.includeLabs !== false) {
-      lines.push(
-        "## Resultados de laboratorio",
-        ...(labs.length
-          ? labs.map((l) => `- **${l.data.date || "-"}** | ${l.data.biomarker || l.name}: **${l.data.value ?? "-"} ${l.data.unit || ""}** (Ref.: ${l.data.ref_min ?? "—"} a ${l.data.ref_max ?? "—"}) — ${sourceLink(l)}`)
-          : ["- Ningún registro en el período seleccionado"]),
-        ""
-      );
+      lines.push("## Resultados de laboratorio", "");
+      const groups = new Map();
+      for (const l of labs) {
+        const key = JSON.stringify([l.data.biomarker || l.name, l.data.unit || "", l.data.method || l.data.metodo || ""]);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(l);
+      }
+      if (!groups.size) lines.push("Sin registros en el período seleccionado.", "");
+      for (const [key, records] of [...groups].sort((a,b) => a[0].localeCompare(b[0], "es"))) {
+        const [name, unit, method] = JSON.parse(key);
+        lines.push("### " + name + (unit ? " (" + unit + ")" : "") + (method ? " — " + method : ""), "");
+        const points = records.slice().reverse().map(l => ({ date: dateOf(l), value: numeric(l.data.value) })).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && x.value !== null);
+        if (points.length >= 2 && unit) {
+          const recent = points.slice(-24);
+          lines.push("**Evolución (orden cronológico, escala relativa):** " + spark(recent.map(x => x.value)), recent[0].date + " → " + recent[recent.length-1].date + " · " + recent.length + " resultados numéricos", "");
+        }
+        lines.push(...table(["Fecha","Resultado","Unidad","Referencia mínima","Referencia máxima","Fuente"], records.map(l => [dateOf(l),l.data.value,l.data.unit,l.data.ref_min,l.data.ref_max,sourceLink(l)])));
+      }
     }
 
     if (opts.includeReferrals !== false) {

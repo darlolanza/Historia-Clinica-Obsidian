@@ -1,7 +1,7 @@
 {
   "id": "historia-clinica",
   "name": "Historia Clínica",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "minAppVersion": "1.5.0",
   "description": "Registro personal de salud y condiciones crónicas, con almacenamiento local, medicación, evolución de análisis, consultas médicas, derivaciones y seguimiento de crisis.",
   "author": "Darío Lanza",
