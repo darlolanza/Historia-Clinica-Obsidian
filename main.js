@@ -92,7 +92,7 @@ function normalizeConditionList(cond, settings = null) {
       addId(cond);
     }
   }
-  if (out.length === 0) out.push("general");
+  if (out.length === 0 && !Array.isArray(cond)) out.push("general");
   return out;
 }
 
@@ -147,11 +147,12 @@ function renderTrackMultiPicker(parent, settings, initialList, onChange) {
       const pill = wrap.createEl("button", {
         type: "button",
         text: (active ? "\u2713 " : "") + displayTrackLabel(t.label),
-        cls: `hd-pill ${active ? "is-active" : ""}`
+        cls: `hd-pill ${active ? "is-active" : ""}`,
+        attr: { "aria-pressed": String(active) }
       });
       pill.addEventListener("click", async () => {
         if (selected.has(t.id)) {
-          if (selected.size > 1) selected.delete(t.id);
+          selected.delete(t.id);
         } else {
           selected.add(t.id);
         }
@@ -1480,7 +1481,7 @@ class HistoriaClinicaView extends ItemView {
           text: stepDays ? `Registro rápido de dosis (avanza +${stepDays} días)` : "Registro rápido de dosis",
           cls: "hd-label"
         });
-        const doseRow = doseBox.createDiv({ cls: "hd-field-row-2" });
+        const doseRow = doseBox.createDiv({ cls: "hd-field-row-2 hd-dose-register-row" });
         const doseDateInp = doseRow.createEl("input", { cls: "hd-input", attr: { type: "date" } });
         doseDateInp.value = todayISO();
         const logDoseBtn = doseRow.createEl("button", {

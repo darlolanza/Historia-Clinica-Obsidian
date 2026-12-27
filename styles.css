@@ -1199,3 +1199,19 @@
 .hd-root button.hd-add-icon svg { width: 28px; height: 28px; stroke-width: 3.5; }
 .hd-root button.hd-add-icon:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .theme-light .hd-root button.hd-add-icon { color: #15803d; }
+
+/* Responsive detail forms: constrain intrinsic widths in desktop panes too. */
+.hd-root .hd-detail { min-width: 0; container-type: inline-size; }
+.hd-root .hd-field-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hd-root .hd-field-group, .hd-root .hd-field-row-2 > *, .hd-root .hd-sched-slot-row > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.hd-root .hd-detail .hd-input, .hd-root .hd-detail .hd-select { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.hd-root .hd-detail .hd-label, .hd-root .hd-detail-title { white-space: normal; overflow-wrap: anywhere; }
+.hd-root .hd-detail button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 32px; }
+.hd-root .hd-detail input[type="date"] { position: relative; min-height: 36px; padding: 6px 8px; text-align: start; }
+.hd-root .hd-detail input[type="date"]::-webkit-calendar-picker-indicator { position: static; inset: auto; margin: 0 0 0 4px; padding: 0; flex-shrink: 0; }
+.hd-root .hd-detail input[type="date"]::-webkit-date-and-time-value { text-align: start; min-width: 0; }
+@container (max-width: 420px) { .hd-root .hd-detail .hd-field-row-2:has(input[type="date"]), .hd-root .hd-detail .hd-dose-register-row { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .hd-root .hd-detail .hd-field-row-2:has(input[type="date"]), .hd-root .hd-detail .hd-dose-register-row { grid-template-columns: minmax(0, 1fr); }
+  .hd-root .hd-detail input[type="date"], .hd-root .hd-detail button { min-height: 44px; }
+}
