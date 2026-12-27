@@ -456,19 +456,45 @@ function cie10SearchCatalog(index, query) {
   return matches.sort((a,b) => a.rank - b.rank || a.entry.code.localeCompare(b.entry.code)).map(m => m.entry);
 }
 
+const CIE10_WHO_URL = "https://icd.who.int/browse10/2019/en/";
+const CIE10_DOWNLOAD_URL = "https://icdcdn.who.int/icd10/index.html";
+function cie10OfficialPath(plugin) {
+  const dir=plugin.manifest.dir || (plugin.app.vault.configDir+"/plugins/"+plugin.manifest.id);
+  return normalizePath(dir+"/cie10-oms-2019.xml");
+}
+function cie10ParseOfficial(raw) {
+  const doc=new DOMParser().parseFromString(raw,"application/xml");
+  if(doc.querySelector("parsererror") || doc.documentElement.localName!=="ClaML")throw new Error("Archivo ClaML inválido.");
+  const title=doc.querySelector("Title");
+  const version=title?.getAttribute("version")||"";
+  if(!/\b2019\b/.test(version))throw new Error("Se requiere un ClaML cuya versión indique 2019.");
+  const entries=[],seen=new Set();
+  for(const c of doc.getElementsByTagName("Class")){
+    const code=c.getAttribute("code")||"";
+    if(!/^[A-Z]\d{2}(?:\.[0-9A-Z])?$/.test(code))continue;
+    const rubric=Array.from(c.children).find(x=>x.localName==="Rubric"&&x.getAttribute("kind")==="preferred");
+    const label=rubric&&Array.from(rubric.children).find(x=>x.localName==="Label");
+    const text=label?.textContent?.trim();
+    if(!text||seen.has(code))continue;
+    seen.add(code);entries.push([code,text]);
+  }
+  if(entries.length<10000)throw new Error("El catálogo parece incompleto.");
+  return cie10IndexCatalog({schema:1,entries});
+}
 async function cie10LoadCatalog(plugin) {
-  if (!plugin.cie10CatalogPromise) {
-    const dir = plugin.manifest.dir || (plugin.app.vault.configDir + "/plugins/" + plugin.manifest.id);
-    const pending = plugin.app.vault.adapter.read(normalizePath(dir + "/cie10-catalogo.json"))
-      .then(raw => cie10IndexCatalog(JSON.parse(raw)));
-    plugin.cie10CatalogPromise = pending;
-    pending.catch(() => {
-      if (plugin.cie10CatalogPromise === pending) plugin.cie10CatalogPromise = null;
-    });
+  if(!plugin.cie10CatalogPromise){
+    const pending=plugin.app.vault.adapter.read(cie10OfficialPath(plugin)).then(cie10ParseOfficial);
+    plugin.cie10CatalogPromise=pending;
+    pending.catch(()=>{if(plugin.cie10CatalogPromise===pending)plugin.cie10CatalogPromise=null;});
   }
   return plugin.cie10CatalogPromise;
 }
-
+function cie10OfficialLinks(parent){
+  const row=parent.createDiv({cls:"hd-cie10-help"});
+  row.createEl("a",{text:"Consultar OMS 2019",href:CIE10_WHO_URL,attr:{target:"_blank",rel:"noopener noreferrer"}});
+  row.createSpan({text:" · "});
+  row.createEl("a",{text:"Descargar catálogo oficial",href:CIE10_DOWNLOAD_URL,attr:{target:"_blank",rel:"noopener noreferrer"}});
+}
 
 const CIE10_FIELDS = ["cie10", "cie10_descripcion", "cie10_estado", "cie10_fuente"];
 
@@ -642,14 +668,14 @@ class Cie10AssignmentModal extends Modal {
       }
     }catch(e){
       if(this.closed||id!==this.searchId)return;
-      this.results.empty();this.results.createDiv({text:"No se pudo cargar el catálogo local. Verificá la sincronización.",cls:"hd-empty"});
+      this.results.empty();this.results.createDiv({text:"Importá el XML oficial OMS 2019 desde Configuración. No se utiliza el catálogo colombiano.",cls:"hd-empty"});cie10OfficialLinks(this.results);
     }
   }
   choose(entry){
     if(this.rows.some((r,i)=>i!==this.editIndex&&cie10CompactCode(r.code)===cie10CompactCode(entry.code))){
       new Notice("Ese código ya está asignado.");return;
     }
-    const catalogSource="Catálogo local Open Data Salud (Colombia), edición argentina no verificada; consulta "+todayISO();
+    const catalogSource="OMS CIE-10 2019, catálogo ClaML local (procedencia declarada); propuesta pendiente de cotejo con navegador oficial; consulta "+todayISO();
     const row={code:entry.code,label:entry.label,status:"propuesto",source:catalogSource,catalogSource};
     if(this.editIndex>=0){
       const prev=this.rows[this.editIndex];
@@ -997,7 +1023,8 @@ class HistoriaClinicaView extends ItemView {
     const scroll = parent.createDiv({ cls: "hd-cie10-scroll" });
     scroll.createEl("h3", { text: "Catálogo CIE-10", cls: "hd-section-title" });
     scroll.createDiv({ text: mobile ? "Escribí el término y tocá Buscar. El catálogo no se redibuja mientras escribís." : "Buscá por código, descripción o sinónimo.", cls: "hd-cie10-help" });
-    scroll.createDiv({ text: "Catálogo local de referencia en español (Open Data Salud, Colombia; edición argentina no verificada). Los resultados no constituyen diagnósticos.", cls: "hd-cie10-help" });
+    scroll.createDiv({ text: "CIE-10 internacional OMS 2019. Títulos del archivo oficial en su idioma original; algunos sinónimos de búsqueda en español. Verificá inclusiones y exclusiones en el navegador oficial.", cls: "hd-cie10-help" });
+    cie10OfficialLinks(scroll);
     const refresh = scroll.createEl("button", {
       text: "Actualizar catálogo",
       cls: "hd-btn-secondary",
@@ -1015,7 +1042,7 @@ class HistoriaClinicaView extends ItemView {
     const drawCatalog = () => {
       catalogResults.empty();
       if (loadError) {
-        summary.setText("No se pudo cargar cie10-catalogo.json. Comprobá que el archivo esté en la carpeta de Historia Clínica y pulsá Actualizar.");
+        summary.setText("Catálogo OMS 2019 no instalado o inválido. Descargá ClaML desde la OMS, descomprimí el XML e importalo en Configuración. Los registros existentes siguen disponibles.");
         return;
       }
       if (!index) { summary.setText("Cargando catálogo local…"); return; }
@@ -2631,6 +2658,24 @@ class HistoriaClinicaSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
+    new Setting(containerEl).setName("Clasificación internacional CIE-10").setHeading();
+    cie10OfficialLinks(containerEl);
+    const catalogSetting=new Setting(containerEl).setName("Importar ClaML OMS 2019").setDesc("Descargá la edición 2019 (incluye COVID-19), extraé el XML del ZIP y seleccioná el archivo. Se conserva el original local; no se publica ni se modifica el catálogo anterior.");
+    const catalogInput=catalogSetting.controlEl.createEl("input",{attr:{type:"file",accept:".xml,.claml"}});
+    catalogInput.addEventListener("change",async()=>{
+      const file=catalogInput.files?.[0];if(!file)return;
+      catalogInput.disabled=true;
+      try{
+        const raw=await file.text(), index=cie10ParseOfficial(raw);
+        const path=cie10OfficialPath(this.plugin), adapter=this.app.vault.adapter;
+        if(await adapter.exists(path)){
+          if(await adapter.read(path)!==raw)throw new Error("Ya existe otro catálogo OMS. No se sobrescribió.");
+        }else await adapter.write(path,raw);
+        if(await adapter.read(path)!==raw)throw new Error("No se pudo verificar el archivo.");
+        this.plugin.cie10CatalogPromise=null;
+        new Notice("Catálogo OMS importado: "+index.length+" códigos. Procedencia declarada por el usuario.");
+      }catch(e){new Notice(String(e.message||e));}finally{catalogInput.disabled=false;catalogInput.value="";}
+    });
     new Setting(containerEl).setName("Almacenamiento y carpetas").setHeading();
 
     new Setting(containerEl)
