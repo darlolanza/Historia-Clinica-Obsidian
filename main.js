@@ -494,6 +494,15 @@ async function cie10ExtractZIP(buffer) {
 }
 async function cie10InstallOfficial(plugin,raw){
   const index=cie10ParseOfficial(raw),path=cie10OfficialPath(plugin),adapter=plugin.app.vault.adapter;
+  const json=JSON.stringify({schema:1,system:"http://id.who.int/icd/release/10/2019",edition:"2019",language:"en",source:CIE10_ZIP_URL,kind:"local-search-index",entries:index.map(e=>[e.code,e.label])});
+  if(await adapter.exists(path)){if(await adapter.read(path)!==json)throw new Error("Ya existe un catálogo JSON diferente. No se sobrescribió.");}
+  else await adapter.write(path,json);
+  if(await adapter.read(path)!==json)throw new Error("No se pudo verificar el JSON.");
+  plugin.cie10CatalogPromise=null;return index.length;
+}
+async function cie10InstallJSON(plugin,raw){
+  const data=JSON.parse(raw);
+  const index=cie10ValidateJSON(data),path=cie10OfficialPath(plugin),adapter=plugin.app.vault.adapter;
   if(await adapter.exists(path)){if(await adapter.read(path)!==raw)throw new Error("Ya existe otro catálogo OMS. No se sobrescribió.");}
   else await adapter.write(path,raw);
   if(await adapter.read(path)!==raw)throw new Error("No se pudo verificar el archivo.");
@@ -501,7 +510,7 @@ async function cie10InstallOfficial(plugin,raw){
 }
 function cie10OfficialPath(plugin) {
   const dir=plugin.manifest.dir || (plugin.app.vault.configDir+"/plugins/"+plugin.manifest.id);
-  return normalizePath(dir+"/cie10-oms-2019.xml");
+  return normalizePath(dir+"/cie10-oms-2019.json");
 }
 function cie10ParseOfficial(raw) {
   const doc=new DOMParser().parseFromString(raw,"application/xml");
@@ -522,9 +531,16 @@ function cie10ParseOfficial(raw) {
   if(entries.length<10000)throw new Error("El catálogo parece incompleto.");
   return cie10IndexCatalog({schema:1,entries});
 }
+function cie10ValidateJSON(data){
+  if(data.system!=="http://id.who.int/icd/release/10/2019"||data.edition!=="2019"||!["en","es"].includes(data.language)||typeof data.source!=="string"||!data.source.trim())throw new Error("Identidad o procedencia del catálogo inválida.");
+  const index=cie10IndexCatalog(data);
+  if(index.length<10000||new Set(index.map(e=>e.code)).size!==index.length)throw new Error("Catálogo incompleto o con códigos duplicados.");
+  for(const e of index)e.catalogSource="CIE-10 OMS 2019; idioma "+data.language+"; procedencia declarada "+data.source;
+  return index;
+}
 async function cie10LoadCatalog(plugin) {
   if(!plugin.cie10CatalogPromise){
-    const pending=plugin.app.vault.adapter.read(cie10OfficialPath(plugin)).then(cie10ParseOfficial);
+    const pending=plugin.app.vault.adapter.read(cie10OfficialPath(plugin)).then(raw=>cie10ValidateJSON(JSON.parse(raw)));
     plugin.cie10CatalogPromise=pending;
     pending.catch(()=>{if(plugin.cie10CatalogPromise===pending)plugin.cie10CatalogPromise=null;});
   }
@@ -709,14 +725,14 @@ class Cie10AssignmentModal extends Modal {
       }
     }catch(e){
       if(this.closed||id!==this.searchId)return;
-      this.results.empty();this.results.createDiv({text:"Importá el XML oficial OMS 2019 desde Configuración. No se utiliza el catálogo colombiano.",cls:"hd-empty"});cie10OfficialLinks(this.results);
+      this.results.empty();this.results.createDiv({text:"Instalá el catálogo JSON OMS 2019 desde Configuración. No se utiliza el catálogo colombiano.",cls:"hd-empty"});cie10OfficialLinks(this.results);
     }
   }
   choose(entry){
     if(this.rows.some((r,i)=>i!==this.editIndex&&cie10CompactCode(r.code)===cie10CompactCode(entry.code))){
       new Notice("Ese código ya está asignado.");return;
     }
-    const catalogSource="OMS CIE-10 2019, catálogo ClaML local (procedencia declarada); propuesta pendiente de cotejo con navegador oficial; consulta "+todayISO();
+    const catalogSource=(entry.catalogSource||"OMS CIE-10 2019, índice JSON local")+"; propuesta pendiente de cotejo con navegador oficial; consulta "+todayISO();
     const row={code:entry.code,label:entry.label,status:"propuesto",source:catalogSource,catalogSource};
     if(this.editIndex>=0){
       const prev=this.rows[this.editIndex];
@@ -1083,7 +1099,7 @@ class HistoriaClinicaView extends ItemView {
     const drawCatalog = () => {
       catalogResults.empty();
       if (loadError) {
-        summary.setText("Catálogo OMS 2019 no instalado o inválido. Descargá ClaML desde la OMS, descomprimí el XML e importalo en Configuración. Los registros existentes siguen disponibles.");
+        summary.setText("Catálogo OMS 2019 no instalado o inválido. Instalá el JSON desde Configuración o importá el XML oficial para convertirlo localmente. Los registros existentes siguen disponibles.");
         return;
       }
       if (!index) { summary.setText("Cargando catálogo local…"); return; }
@@ -2701,7 +2717,7 @@ class HistoriaClinicaSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Clasificación internacional CIE-10").setHeading();
     cie10OfficialLinks(containerEl);
-    new Setting(containerEl).setName("Descargar e instalar CIE-10 OMS").setDesc("Descarga únicamente el ZIP público oficial; no transmite datos clínicos. Conserva el XML en la carpeta local del complemento.").addButton(b=>b.setButtonText("Instalar").onClick(async()=>{
+    new Setting(containerEl).setName("Descargar e instalar CIE-10 OMS").setDesc("Descarga únicamente el ZIP público oficial; no transmite datos clínicos. Convierte los códigos y títulos a un índice JSON local, sin alterar sus denominaciones.").addButton(b=>b.setButtonText("Instalar").onClick(async()=>{
       b.setDisabled(true);
       try{
         const response=await requestUrl({url:CIE10_ZIP_URL,method:"GET"});
@@ -2711,20 +2727,15 @@ class HistoriaClinicaSettingTab extends PluginSettingTab {
       }catch(e){new Notice("No se pudo instalar automáticamente: "+String(e.message||e)+". Usá la importación XML.");}
       finally{b.setDisabled(false);}
     }));
-    const catalogSetting=new Setting(containerEl).setName("Importar ClaML OMS 2019").setDesc("Descargá la edición 2019 (incluye COVID-19), extraé el XML del ZIP y seleccioná el archivo. Se conserva el original local; no se publica ni se modifica el catálogo anterior.");
-    const catalogInput=catalogSetting.controlEl.createEl("input",{attr:{type:"file",accept:".xml,.claml"}});
+    const catalogSetting=new Setting(containerEl).setName("Importar JSON o ClaML OMS 2019").setDesc("Seleccioná un JSON compatible o un XML oficial. El complemento utiliza exclusivamente el índice JSON local para buscar. No se modifica el catálogo anterior.");
+    const catalogInput=catalogSetting.controlEl.createEl("input",{attr:{type:"file",accept:".json,.xml,.claml"}});
     catalogInput.addEventListener("change",async()=>{
       const file=catalogInput.files?.[0];if(!file)return;
       catalogInput.disabled=true;
       try{
-        const raw=await file.text(), index=cie10ParseOfficial(raw);
-        const path=cie10OfficialPath(this.plugin), adapter=this.app.vault.adapter;
-        if(await adapter.exists(path)){
-          if(await adapter.read(path)!==raw)throw new Error("Ya existe otro catálogo OMS. No se sobrescribió.");
-        }else await adapter.write(path,raw);
-        if(await adapter.read(path)!==raw)throw new Error("No se pudo verificar el archivo.");
-        this.plugin.cie10CatalogPromise=null;
-        new Notice("Catálogo OMS importado: "+index.length+" códigos. Procedencia declarada por el usuario.");
+        const raw=await file.text();
+        const count=/\.json$/i.test(file.name)?await cie10InstallJSON(this.plugin,raw):await cie10InstallOfficial(this.plugin,raw);
+        new Notice("Catálogo JSON local instalado: "+count+" códigos. Procedencia declarada por el usuario.");
       }catch(e){new Notice(String(e.message||e));}finally{catalogInput.disabled=false;catalogInput.value="";}
     });
     new Setting(containerEl).setName("Otras clasificaciones oficiales").setHeading();
