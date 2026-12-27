@@ -775,8 +775,21 @@ class HistoriaClinicaView extends ItemView {
     container.toggleClass("is-cie10-screen", this.activeTab === "cie10");
     container.toggleClass("is-header-collapsed", this.headerCollapsed);
 
+    const tabDefs = [
+      { id: "overview", label: "Resumen", icon: "layout-dashboard" },
+      { id: "medications", label: "Medicación", icon: "pill" },
+      { id: "labs", label: "Resultados de laboratorio", icon: "flask-conical" },
+      { id: "visits", label: "Consultas y derivaciones", icon: "clipboard-list" },
+      { id: "flares", label: "Crisis y síntomas", icon: "activity" },
+      { id: "cie10", label: "CIE-10", icon: "book-open" }
+    ];
+    const sectionLabel = this.activeTab === "labs" ? "Laboratorio" : (tabDefs.find(t => t.id === this.activeTab)?.label || "Resumen");
     const mobileBar = container.createDiv({ cls: "hd-mobile-bar" });
-    mobileBar.createEl("span", { text: "Historia Clínica", cls: "hd-mobile-title" });
+    const mobileHeading = mobileBar.createDiv({ cls: "hd-heading" });
+    const mobileTitleLine = mobileHeading.createDiv({ cls: "hd-heading-line" });
+    mobileTitleLine.createEl("span", { text: "Historia Clínica", cls: "hd-mobile-title" });
+    mobileTitleLine.createEl("span", { text: `v${this.plugin.manifest.version}`, cls: "hd-version" });
+    mobileHeading.createEl("span", { text: sectionLabel, cls: "hd-section-subtitle" });
     const mobileActions = mobileBar.createDiv({ cls: "hd-mobile-bar-actions" });
 
     const mobAddBtn = mobileActions.createEl("button", { cls: "hd-add-icon", attr: { "aria-label": "Agregar registro", title: "Agregar registro" } });
@@ -802,22 +815,17 @@ class HistoriaClinicaView extends ItemView {
 
     const topbar = container.createDiv({ cls: "hd-topbar" });
     const titleWrap = topbar.createDiv({ cls: "hd-title-wrap" });
-    titleWrap.createEl("span", { text: "Historia Clínica", cls: "hd-title" });
-    titleWrap.createEl("span", { text: `v${this.plugin.manifest.version}`, cls: "hd-version" });
+    const desktopHeading = titleWrap.createDiv({ cls: "hd-heading" });
+    const desktopTitleLine = desktopHeading.createDiv({ cls: "hd-heading-line" });
+    desktopTitleLine.createEl("span", { text: "Historia Clínica", cls: "hd-title" });
+    desktopTitleLine.createEl("span", { text: `v${this.plugin.manifest.version}`, cls: "hd-version" });
+    desktopHeading.createEl("span", { text: sectionLabel, cls: "hd-section-subtitle" });
 
     const desktopAddBtn = titleWrap.createEl("button", { cls: "hd-add-icon", attr: { "aria-label": "Agregar registro", title: "Agregar registro" } });
     setIcon(desktopAddBtn, "plus");
     desktopAddBtn.addEventListener("click", () => mobAddBtn.click());
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
-    const tabDefs = [
-      { id: "overview", label: "Resumen", icon: "layout-dashboard" },
-      { id: "medications", label: "Medicación", icon: "pill" },
-      { id: "labs", label: "Resultados de laboratorio", icon: "flask-conical" },
-      { id: "visits", label: "Consultas y derivaciones", icon: "clipboard-list" },
-      { id: "flares", label: "Crisis y síntomas", icon: "activity" },
-      { id: "cie10", label: "CIE-10", icon: "book-open" }
-    ];
     for (const t of tabDefs) {
       const btn = tabs.createEl("button", {
         cls: `hd-tab ${this.activeTab === t.id ? "is-active" : ""}`,
