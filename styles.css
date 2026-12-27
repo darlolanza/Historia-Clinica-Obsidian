@@ -1254,3 +1254,5 @@
 .hd-summary-preview svg { max-width: 100%; }
 @media (max-width:768px) { .hd-summary-modal .hd-modal-footer button { flex: 1 1 42%; min-height: 44px; } }
 @media print { .hd-summary-chart { break-inside: avoid; color: #17232d; } .hd-summary-chart svg { max-width: 100%; } .hd-summary-chart-caption { color: #52616b; } }
+
+.hd-summary-export-status { font-size: 0.85em; color: var(--text-muted); margin: 8px 0; overflow-wrap: anywhere; }

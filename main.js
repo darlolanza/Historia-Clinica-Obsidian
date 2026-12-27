@@ -2255,19 +2255,39 @@ class DoctorSummaryPreviewModal extends Modal {
     this.contentEl.addClass("hd-summary-modal");
     this.contentEl.createEl("h2",{text:"Vista previa del resumen"});
     const buttons=this.contentEl.createDiv({cls:"hd-modal-footer"});
-    const save=buttons.createEl("button",{text:"Guardar informe",cls:"hd-btn-primary"});
+    const save=buttons.createEl("button",{text:"Guardar nota Markdown",cls:Platform.isMobile?"hd-btn-secondary":"hd-btn-primary"});
+    save.disabled=true;
     save.addEventListener("click",async()=>{save.disabled=true;try{await this.plugin.saveDoctorSummary(this.report);this.close();}catch(e){new Notice(String(e.message||e));save.disabled=false;}});
-    const html=buttons.createEl("button",{text:"Exportar HTML",cls:"hd-btn-secondary"});
-    const pdf=buttons.createEl("button",{text:"Exportar PDF",cls:"hd-btn-secondary"});
-    html.disabled=true;pdf.disabled=true;
+    const html=buttons.createEl("button",{text:"Guardar HTML único",cls:Platform.isMobile?"hd-btn-primary":"hd-btn-secondary"});
+    const share=buttons.createEl("button",{text:"Compartir HTML",cls:"hd-btn-secondary"});
+    const pdf=Platform.isDesktopApp?buttons.createEl("button",{text:"Exportar PDF (Obsidian)",cls:"hd-btn-secondary"}):null;
+    html.disabled=true;share.disabled=true;if(pdf)pdf.disabled=true;
+    const status=this.contentEl.createDiv({cls:"hd-summary-export-status",attr:{role:"status"}});
+    status.setText("HTML: archivo independiente, sin conexión. Compartí solo con destinatarios de confianza.");
         buttons.createEl("button",{text:"Volver",cls:"hd-btn-secondary"}).addEventListener("click",()=>this.close());
     const body=this.contentEl.createDiv({cls:"markdown-rendered hd-summary-preview"});
     this.renderComponent.load();
     try {
       await MarkdownRenderer.render(this.app,this.report.markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, ""),body,this.report.outPath,this.renderComponent);
-      html.disabled=false;pdf.disabled=false;
-      html.addEventListener("click",async()=>{html.disabled=true;try{await this.plugin.exportSummaryHTML(this.report,body);new Notice("Informe HTML guardado localmente.");}catch(e){new Notice(String(e.message||e));}finally{html.disabled=false;}});
-      pdf.addEventListener("click",async()=>{pdf.disabled=true;try{await this.plugin.exportSummaryPDF(this.report,body);}catch(e){new Notice(String(e.message||e));}finally{pdf.disabled=false;}});
+      save.disabled=false;html.disabled=false;share.disabled=false;if(pdf)pdf.disabled=false;
+      const htmlContent=this.plugin.summaryStandaloneHTML(body);
+      html.addEventListener("click",async()=>{html.disabled=true;try{const path=await this.plugin.exportSummaryHTML(this.report,body,htmlContent);status.setText("HTML guardado en la bóveda: "+path);new Notice("Informe HTML guardado localmente.");}catch(e){new Notice(String(e.message||e));}finally{html.disabled=false;}});
+      share.addEventListener("click",async()=>{
+        share.disabled=true;
+        try {
+          const name=this.report.outPath.split("/").pop().replace(/\.md$/i,".html");
+          const file=new File([htmlContent],name,{type:"text/html"});
+          const nav=body.ownerDocument.defaultView.navigator;
+          if(typeof nav.share==="function" && typeof nav.canShare==="function" && nav.canShare({files:[file]})){
+            await nav.share({files:[file],title:"Resumen médico"});
+            status.setText("Se abrió el flujo de compartir del dispositivo.");
+          }else{
+            const path=await this.plugin.exportSummaryHTML(this.report,body,htmlContent);
+            status.setText("El dispositivo no permite compartir directamente desde Obsidian. Archivo guardado en "+path+". Usá el administrador de archivos para enviarlo.");
+          }
+        }catch(e){if(e.name!=="AbortError")new Notice(String(e.message||e));}finally{share.disabled=false;}
+      });
+      if(pdf)pdf.addEventListener("click",async()=>{pdf.disabled=true;try{await this.plugin.exportSummaryPDF(this.report,body);}catch(e){new Notice(String(e.message||e));}finally{pdf.disabled=false;}});
     }catch(e){body.setText("No se pudo renderizar la vista previa. "+String(e.message||e));save.disabled=true;}
   }
   onClose(){this.renderComponent.unload();this.contentEl.empty();}
@@ -3045,11 +3065,15 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';"><title>Resumen médico</title><style>@page{size:A4;margin:16mm}*{box-sizing:border-box}body{font:11pt/1.45 system-ui,sans-serif;color:#17232d;background:white;max-width:190mm;margin:0 auto;padding:12px}h1{font-size:23pt;color:#176b60;border-bottom:2px solid #176b60;padding-bottom:10px}h2{font-size:15pt;color:#176b60;margin-top:1.5em}h3{font-size:12pt}h1,h2,h3,h4{break-after:avoid}p,li,td,th{overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:9pt;margin:10px 0;table-layout:auto}th,td{border:1px solid #d7dfe2;padding:5px;text-align:left}th{background:#edf4f3}thead{display:table-header-group}tr{break-inside:avoid}svg{display:block;width:100%;height:auto;max-width:100%}.hd-summary-chart{break-inside:avoid;margin:12px 0}.hd-summary-chart-caption{font-size:9pt;color:#52616b}a{color:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{padding:0;max-width:none}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>'+copy.innerHTML+'</body></html>';
   }
 
-  async exportSummaryHTML(report,body) {
+  async exportSummaryHTML(report,body,htmlContent=this.summaryStandaloneHTML(body)) {
     await this.ensureFolder(report.reportFolder);
     const path=report.outPath.replace(/\.md$/i,".html");
-    if(await this.app.vault.adapter.exists(path))throw new Error("El archivo HTML ya existe. Generá una nueva vista previa.");
-    await this.app.vault.adapter.write(path,this.summaryStandaloneHTML(body));
+    if(await this.app.vault.adapter.exists(path)){
+      if(await this.app.vault.adapter.read(path)===htmlContent)return path;
+      throw new Error("Existe un HTML diferente con ese nombre. Generá una nueva vista previa.");
+    }
+    await this.app.vault.adapter.write(path,htmlContent);
+    if(await this.app.vault.adapter.read(path)!==htmlContent)throw new Error("No se pudo verificar el HTML guardado.");
     return path;
   }
 
@@ -3076,7 +3100,9 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
 
   async saveDoctorSummary(report) {
     await this.ensureFolder(report.reportFolder);
-    const created = await this.app.vault.create(report.outPath, report.markdown);
+    const existing=this.app.vault.getAbstractFileByPath(report.outPath);
+    if(existing && (!(existing instanceof TFile)||await this.app.vault.read(existing)!==report.markdown))throw new Error("Existe un informe diferente con ese nombre.");
+    const created=existing||await this.app.vault.create(report.outPath,report.markdown);
     await this.app.workspace.getLeaf("tab").openFile(created);
     new Notice("Se generó el resumen médico sin sobrescribir informes anteriores.");
   }
