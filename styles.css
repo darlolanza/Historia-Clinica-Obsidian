@@ -1236,3 +1236,14 @@
 .hd-root .hd-title-wrap { align-items: center; min-width: 0; }
 .hd-root .hd-mobile-bar { flex-wrap: wrap; }
 .hd-root .hd-mobile-bar-actions { flex-shrink: 0; margin-inline-start: auto; }
+
+/* Medical summary preview and native vector charts. */
+.hd-summary-chart { max-width: 100%; margin: 12px 0; color: var(--text-normal); }
+.hd-summary-chart svg { display: block; width: 100%; height: auto; max-width: 760px; }
+.hd-summary-chart-caption { font-size: 0.8em; color: var(--text-muted); overflow-wrap: anywhere; }
+.hd-summary-modal { min-width: 0; }
+.hd-summary-preview { max-width: 100%; overflow-wrap: anywhere; }
+.hd-summary-preview table { display: block; max-width: 100%; overflow-x: auto; }
+.hd-summary-modal .hd-modal-footer { flex-wrap: wrap; }
+.hd-summary-modal .setting-item-control { min-width: 0; flex-wrap: wrap; }
+@media (max-width: 768px) { .hd-summary-modal .setting-item { flex-wrap: wrap; gap: 8px; } .hd-summary-modal .setting-item-info { min-width: 0; } .hd-summary-modal input[type=date] { min-width: 0; max-width: 100%; } }

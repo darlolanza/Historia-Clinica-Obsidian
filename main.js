@@ -1,5 +1,5 @@
 // Historia Clínica — adaptación privada de HealthDeck (fjordor-dev), licencia MIT. Ver LICENSE.
-const { Plugin, PluginSettingTab, ItemView, Modal, Setting, Notice, TFolder, TFile, normalizePath, setIcon, Platform, parseYaml } = require("obsidian");
+const { Plugin, PluginSettingTab, ItemView, Modal, Setting, Notice, TFolder, TFile, normalizePath, setIcon, Platform, parseYaml, MarkdownRenderer, Component } = require("obsidian");
 
 const VIEW_TYPE_HISTORIA_CLINICA = "historia-clinica-view";
 
@@ -2061,6 +2061,40 @@ class HistoriaClinicaView extends ItemView {
   }
 }
 
+
+function renderSummaryChart(source, el) {
+  let data;
+  try { data = JSON.parse(source); } catch (_) { el.setText("Gráfico no disponible: datos inválidos."); return; }
+  const points = Array.isArray(data.points) ? data.points.filter(p => typeof p.value === "number" && Number.isFinite(p.value) && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && Number.isFinite(Date.parse(p.date))).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)) : [];
+  if (points.length < 2) { el.setText("Datos insuficientes para graficar."); return; }
+  const wrap = el.createDiv({cls:"hd-summary-chart"});
+  const svg = el.ownerDocument.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 640 300");
+  svg.setAttribute("role","img");
+  svg.setAttribute("aria-label","Evolución de "+String(data.name || "")+" ("+String(data.unit || "")+")");
+  wrap.appendChild(svg);
+  const add = (tag,attrs,label) => { const n=el.ownerDocument.createElementNS("http://www.w3.org/2000/svg",tag); for(const [k,v] of Object.entries(attrs)) n.setAttribute(k,String(v)); if(label!==undefined)n.textContent=label; svg.appendChild(n); return n; };
+  const bounds=points.flatMap(p=>[p.value,p.min,p.max].filter(Number.isFinite));
+  let lo=Math.min(...bounds),hi=Math.max(...bounds); const pad=(hi-lo||Math.max(Math.abs(hi),1))*0.08;lo-=pad;hi+=pad;
+  const t0=Date.parse(points[0].date),t1=Date.parse(points[points.length-1].date);
+  const x=p=>64+(t1===t0?0.5:(Date.parse(p.date)-t0)/(t1-t0))*552;
+  const y=v=>244-(v-lo)/(hi-lo)*206;
+  const fmt=v=>Number(v.toPrecision(5)).toString();
+  const fixed=points.every(p=>Number.isFinite(p.min)&&Number.isFinite(p.max)&&p.min<=p.max&&p.min===points[0].min&&p.max===points[0].max);
+  if(fixed)add("rect",{x:64,y:y(points[0].max),width:552,height:y(points[0].min)-y(points[0].max),fill:"#22c55e","fill-opacity":0.14});
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;add("line",{x1:64,y1:y(v),x2:616,y2:y(v),stroke:"currentColor","stroke-opacity":0.16});add("text",{x:58,y:y(v)+4,"text-anchor":"end","font-size":12,fill:"currentColor"},fmt(v));}
+  add("text",{x:64,y:18,"font-size":13,fill:"currentColor"},String(data.unit||""));
+  add("line",{x1:64,y1:244,x2:616,y2:244,stroke:"currentColor","stroke-opacity":0.6});
+  for(const frac of (t0===t1?[0.5]:[0,0.5,1])){const t=t0+(t1-t0)*frac;add("text",{x:64+552*frac,y:266,"text-anchor":frac===0?"start":frac===1?"end":"middle","font-size":12,fill:"currentColor"},new Date(t).toISOString().slice(0,10));}
+  if(t0!==t1)add("polyline",{points:points.map(p=>x(p)+","+y(p.value)).join(" "),fill:"none",stroke:"#2685d9","stroke-width":2.5});
+  for(const p of points){
+    if(!fixed){for(const v of [p.min,p.max])if(Number.isFinite(v))add("line",{x1:x(p)-5,x2:x(p)+5,y1:y(v),y2:y(v),stroke:"#22a060","stroke-width":2});}
+    const dot=add("circle",{cx:x(p),cy:y(p.value),r:3.5,fill:"#2685d9"});const title=el.ownerDocument.createElementNS("http://www.w3.org/2000/svg","title");title.textContent=p.date+" · "+p.value+" "+String(data.unit||"");dot.appendChild(title);
+  }
+  wrap.createDiv({cls:"hd-summary-chart-caption",text:fixed?"Verde: intervalo de referencia común documentado.":"Marcas verdes: límites documentados de cada medición, cuando existen."});
+  wrap.createDiv({cls:"hd-summary-chart-caption",text:"Azul: resultados numéricos. "+points.length+" mediciones; consultar la tabla para los valores exactos."});
+}
+
 class DoctorSummaryModal extends Modal {
   constructor(app, plugin, items) {
     super(app);
@@ -2078,6 +2112,9 @@ class DoctorSummaryModal extends Modal {
     this.includeVisits = true;
     this.includeFlares = true;
     this.includeQuestions = true;
+    this.reportMode = "consultation";
+    this.includeBackground = true;
+    this.includeCharts = true;
   }
 
   onOpen() {
@@ -2088,7 +2125,26 @@ class DoctorSummaryModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
 
+    contentEl.addClass("hd-summary-modal");
     contentEl.createEl("h2", { text: "Exportar resumen médico" });
+    new Setting(contentEl).setName("Modalidad").addDropdown(d => {
+      d.addOption("consultation","Consulta médica").addOption("emergency","Emergencia").addOption("complete","Historia integral").addOption("labs","Laboratorio").setValue(this.reportMode).onChange(v => {
+        this.reportMode=v;
+        this.includeBackground=v!=="labs";
+        this.includeActiveMeds=v!=="labs";
+        this.includeStoppedMeds=v==="complete"||v==="consultation";
+        this.includeLabs=v!=="emergency";
+        this.includeCharts=v!=="emergency";
+        this.includeReferrals=v==="complete"||v==="consultation";
+        this.includeVisits=this.includeReferrals;
+        this.includeFlares=this.includeReferrals;
+        this.includeQuestions=v==="consultation";
+        if(v==="complete"||v==="emergency"){this.rangePreset="all";this.fromDate="";}
+        this.renderForm();
+      });
+    });
+    new Setting(contentEl).setName("Incluir antecedentes y CIE-10").addToggle(t=>t.setValue(this.includeBackground).onChange(v=>this.includeBackground=v));
+    new Setting(contentEl).setName("Incluir gráficos de laboratorio").addToggle(t=>t.setValue(this.includeCharts).onChange(v=>this.includeCharts=v));
 
     const pills = contentEl.createDiv({ cls: "hd-pills" });
     const presets = [
@@ -2175,23 +2231,38 @@ class DoctorSummaryModal extends Modal {
     const cancelBtn = footer.createEl("button", { text: "Cancelar", cls: "hd-btn-secondary" });
     cancelBtn.addEventListener("click", () => this.close());
 
-    const genBtn = footer.createEl("button", { text: "Generar nota de resumen", cls: "hd-btn-primary" });
-    genBtn.addEventListener("click", async () => {
-      await this.plugin.generateDoctorSummary(this.items, {
-        fromDate: this.fromDate,
-        toDate: this.toDate,
-        conditionScope: this.conditionScope,
-        includeActiveMeds: this.includeActiveMeds,
-        includeStoppedMeds: this.includeStoppedMeds,
-        includeLabs: this.includeLabs,
-        includeReferrals: this.includeReferrals,
-        includeVisits: this.includeVisits,
-        includeFlares: this.includeFlares,
-        includeQuestions: this.includeQuestions
-      });
-      this.close();
+    const options = () => ({
+      fromDate:this.fromDate,toDate:this.toDate,conditionScope:this.conditionScope,reportMode:this.reportMode,
+      includeBackground:this.includeBackground,includeCharts:this.includeCharts,includeActiveMeds:this.includeActiveMeds,
+      includeStoppedMeds:this.includeStoppedMeds,includeLabs:this.includeLabs,includeReferrals:this.includeReferrals,
+      includeVisits:this.includeVisits,includeFlares:this.includeFlares,includeQuestions:this.includeQuestions
+    });
+    const previewBtn = footer.createEl("button",{text:"Vista previa",cls:"hd-btn-primary"});
+    previewBtn.addEventListener("click",async()=>{
+      previewBtn.disabled=true;
+      try {
+        if(this.fromDate&&this.toDate&&this.fromDate>this.toDate) throw new Error("El período seleccionado no es válido.");
+        const report=await this.plugin.generateDoctorSummary(this.items,{...options(),previewOnly:true});
+        new DoctorSummaryPreviewModal(this.app,this.plugin,report).open();
+      } catch(e){new Notice(String(e.message||e));} finally {previewBtn.disabled=false;}
     });
   }
+}
+
+class DoctorSummaryPreviewModal extends Modal {
+  constructor(app,plugin,report){super(app);this.plugin=plugin;this.report=report;this.renderComponent=new Component();}
+  async onOpen(){
+    this.contentEl.addClass("hd-summary-modal");
+    this.contentEl.createEl("h2",{text:"Vista previa del resumen"});
+    const buttons=this.contentEl.createDiv({cls:"hd-modal-footer"});
+    const save=buttons.createEl("button",{text:"Guardar informe",cls:"hd-btn-primary"});
+    save.addEventListener("click",async()=>{save.disabled=true;try{await this.plugin.saveDoctorSummary(this.report);this.close();}catch(e){new Notice(String(e.message||e));save.disabled=false;}});
+    buttons.createEl("button",{text:"Volver",cls:"hd-btn-secondary"}).addEventListener("click",()=>this.close());
+    const body=this.contentEl.createDiv({cls:"markdown-rendered hd-summary-preview"});
+    this.renderComponent.load();
+    try {await MarkdownRenderer.render(this.app,this.report.markdown,body,this.report.outPath,this.renderComponent);}catch(e){body.setText("No se pudo renderizar la vista previa. "+String(e.message||e));save.disabled=true;}
+  }
+  onClose(){this.renderComponent.unload();this.contentEl.empty();}
 }
 
 class AddHealthEntryModal extends Modal {
@@ -2643,6 +2714,7 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 
+    this.registerMarkdownCodeBlockProcessor("hc-summary-chart", (source, el) => renderSummaryChart(source,el));
     this.addSettingTab(new HistoriaClinicaSettingTab(this.app, this));
     this.registerView(VIEW_TYPE_HISTORIA_CLINICA, (leaf) => new HistoriaClinicaView(leaf, this));
 
@@ -2761,10 +2833,8 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
 
   async generateDoctorSummary(items, opts = {}) {
     const base = normalizePath(this.settings.baseFolder || "Health");
-    await this.ensureFolder(base);
     const iso = todayISO();
     const reportFolder = normalizePath(`${base}/00_resumen`);
-    await this.ensureFolder(reportFolder);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const outPath = normalizePath(`${reportFolder}/${iso} - Resumen medico - ${stamp}.md`);
 
@@ -2827,6 +2897,7 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     const lines = [
       "---",
       "type: medical_summary",
+      `modalidad: ${JSON.stringify(opts.reportMode || "consultation")}`,
       `fecha_generacion: ${iso}`,
       `periodo_desde: ${JSON.stringify(fromDate)}`,
       `periodo_hasta: ${JSON.stringify(toDate)}`,
@@ -2839,6 +2910,7 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       ""
     ];
 
+    if(opts.includeBackground !== false) {
     lines.push("## Clasificaciones CIE-10 documentadas", "Los códigos pueden corresponder a síntomas, hallazgos o diagnósticos. Una asignación propuesta no confirma un diagnóstico.", "");
     const codes = allClinical.flatMap(i => cie10Entries(i.data).map(c => [c.code, c.label, c.status || "Sin verificar", dateOf(i) || "Sin fecha", sourceLink(i)]));
     if (codes.length) lines.push(...table(["Código", "Descripción", "Estado", "Fecha", "Fuente"], codes));
@@ -2854,6 +2926,7 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     const allergies = allClinical.filter(i => /^(allergy|alergia)$/i.test(String(i.data.type || i.data.tipo || "")) || /(?:^|[-_ ])alergias?(?:[-_ .]|$)/i.test(i.name) || i.data.allergies || i.data.alergias);
     if (allergies.length) for (const i of allergies) lines.push("- " + (i.data.title || i.name) + " — " + sourceLink(i), String(i.data.allergies || i.data.alergias || ""), clinicalBody(i), "");
     else lines.push("Sin información identificada por este generador. No equivale a ausencia de alergias.", "");
+    }
     if (opts.includeActiveMeds !== false) {
       lines.push(
         "## Medicación activa",
@@ -2890,10 +2963,9 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       for (const [key, records] of [...groups].sort((a,b) => a[0].localeCompare(b[0], "es"))) {
         const [name, unit, method] = JSON.parse(key);
         lines.push("### " + name + (unit ? " (" + unit + ")" : "") + (method ? " — " + method : ""), "");
-        const points = records.slice().reverse().map(l => ({ date: dateOf(l), value: numeric(l.data.value) })).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && x.value !== null);
-        if (points.length >= 2 && unit) {
-          const recent = points.slice(-24);
-          lines.push("**Evolución (orden cronológico, escala relativa):** " + spark(recent.map(x => x.value)), recent[0].date + " → " + recent[recent.length-1].date + " · " + recent.length + " resultados numéricos", "");
+        const points = records.map(l => ({ date: dateOf(l), value: numeric(l.data.value), min:numeric(l.data.ref_min), max:numeric(l.data.ref_max) })).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.date) && x.value !== null).sort((a,b)=>a.date.localeCompare(b.date));
+        if (opts.includeCharts !== false && points.length >= 2 && unit) {
+          lines.push("~~~hc-summary-chart", JSON.stringify({name,unit,points}).replace(/~/g,"\\u007e"), "~~~", "");
         }
         lines.push(...table(["Fecha","Resultado","Unidad","Referencia mínima","Referencia máxima","Fuente"], records.map(l => [dateOf(l),l.data.value,l.data.unit,l.data.ref_min,l.data.ref_max,sourceLink(l)])));
       }
@@ -2947,7 +3019,14 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       );
     }
 
-    const created = await this.app.vault.create(outPath, lines.join("\n"));
+    const report={outPath,reportFolder,markdown:lines.join("\n")};
+    if(opts.previewOnly)return report;
+    return this.saveDoctorSummary(report);
+  }
+
+  async saveDoctorSummary(report) {
+    await this.ensureFolder(report.reportFolder);
+    const created = await this.app.vault.create(report.outPath, report.markdown);
     await this.app.workspace.getLeaf("tab").openFile(created);
     new Notice("Se generó el resumen médico sin sobrescribir informes anteriores.");
   }
