@@ -1,0 +1,9 @@
+# Configuración y datos locales
+.obsidian/
+data.json
+cie10-catalogo.json
+catalogo.csv
+*.pdf
+*.zip
+*.bak
+__pycache__/
