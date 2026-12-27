@@ -1185,3 +1185,11 @@
     display: none;
   }
 }
+
+/* Compact icon navigation */
+.hd-root .hd-tabs { flex-wrap: nowrap; gap: 4px; align-items: center; }
+.hd-root .hd-tabs .hd-tab { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; padding: 0; border: 1px solid transparent; background: transparent; box-shadow: none; color: var(--text-muted); border-radius: 8px; }
+.hd-root .hd-tabs .hd-tab svg { width: 22px; height: 22px; }
+.hd-root .hd-tabs .hd-tab.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+.hd-root .hd-tabs .hd-tab:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+@media (max-width: 768px) { .hd-root .hd-tabs { width: 100%; justify-content: space-between; overflow-x: auto; } }

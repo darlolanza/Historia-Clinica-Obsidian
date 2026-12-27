@@ -805,18 +805,19 @@ class HistoriaClinicaView extends ItemView {
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
     const tabDefs = [
-      { id: "overview", label: "Resumen" },
-      { id: "medications", label: "Medicación" },
-      { id: "labs", label: "Resultados de laboratorio" },
-      { id: "visits", label: "Consultas y derivaciones" },
-      { id: "flares", label: "Crisis y síntomas" },
-      { id: "cie10", label: "CIE-10" }
+      { id: "overview", label: "Resumen", icon: "layout-dashboard" },
+      { id: "medications", label: "Medicación", icon: "pill" },
+      { id: "labs", label: "Resultados de laboratorio", icon: "flask-conical" },
+      { id: "visits", label: "Consultas y derivaciones", icon: "clipboard-list" },
+      { id: "flares", label: "Crisis y síntomas", icon: "activity" },
+      { id: "cie10", label: "CIE-10", icon: "book-open" }
     ];
     for (const t of tabDefs) {
       const btn = tabs.createEl("button", {
-        text: t.label,
-        cls: `hd-tab ${this.activeTab === t.id ? "is-active" : ""}`
+        cls: `hd-tab ${this.activeTab === t.id ? "is-active" : ""}`,
+        attr: { "aria-label": t.label, "title": t.label, "aria-pressed": String(this.activeTab === t.id) }
       });
+      setIcon(btn, t.icon);
       btn.addEventListener("click", () => {
         this.activeTab = t.id;
         this.subFilter = "all";
