@@ -1179,9 +1179,9 @@
     scroll-margin-block: 16px 32px;
     font-size: 16px;
   }
-  .hd-root:has(input:focus, textarea:focus, [contenteditable="true"]:focus) > .hd-mobile-bar,
+  .hd-root:has(.hd-main input:focus, .hd-main textarea:focus, .hd-main [contenteditable="true"]:focus) > .hd-mobile-bar,
   .hd-root:has(.hd-main input:focus, .hd-main textarea:focus, .hd-main [contenteditable="true"]:focus) > .hd-topbar,
-  .hd-root:has(input:focus, textarea:focus, [contenteditable="true"]:focus) > .hd-cond-bar {
+  .hd-root:has(.hd-main input:focus, .hd-main textarea:focus, .hd-main [contenteditable="true"]:focus) > .hd-cond-bar {
     display: none;
   }
 }
