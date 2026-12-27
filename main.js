@@ -722,7 +722,7 @@ class HistoriaClinicaView extends ItemView {
     for (const file of files) {
       const cache = this.app.metadataCache.getFileCache(file);
       const fm = cache && cache.frontmatter ? { ...cache.frontmatter } : null;
-      if (!fm || !fm.type) continue;
+      if (!fm || !fm.type || fm.type === "medical_summary") continue;
       const raw = await this.app.vault.cachedRead(file);
       const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
       this.items.push({
@@ -2763,7 +2763,10 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     const base = normalizePath(this.settings.baseFolder || "Health");
     await this.ensureFolder(base);
     const iso = todayISO();
-    const outPath = normalizePath(`${base}/${iso} - Doctor Summary.md`);
+    const reportFolder = normalizePath(`${base}/00_resumen`);
+    await this.ensureFolder(reportFolder);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const outPath = normalizePath(`${reportFolder}/${iso} - Resumen medico - ${stamp}.md`);
 
     const fromDate = opts.fromDate || "";
     const toDate = opts.toDate || "";
@@ -2783,8 +2786,12 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       return list.includes(scope);
     };
 
-    const scoped = items.filter(inScope);
-    const activeMeds = scoped.filter((i) => i.data.type === "medication" && (i.data.status || "active") === "active");
+    const scoped = items.filter(i => i.data.type !== "medical_summary").filter(inScope);
+    const sourceLink = i => `[[${i.path}|Registro original]]`;
+    const clinicalBody = i => String(i.body || "").trim();
+    const detail = i => [sourceLink(i), clinicalBody(i)].filter(Boolean).join("\n\n");
+    const activeMeds = scoped.filter((i) => i.data.type === "medication" && i.data.status === "active");
+    const unknownMeds = scoped.filter(i => i.data.type === "medication" && !i.data.status);
     const stoppedMeds = scoped.filter((i) => i.data.type === "medication" && i.data.status === "stopped" && inRange(i.data.end_date || i.data.start_date));
     const labs = scoped
       .filter((i) => i.data.type === "lab" && inRange(i.data.date))
@@ -2799,6 +2806,15 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
 
     const periodLabel = fromDate ? `${fromDate} a ${toDate || iso}` : `Todo el historial hasta ${toDate || iso}`;
     const lines = [
+      "---",
+      "type: medical_summary",
+      `fecha_generacion: ${iso}`,
+      `periodo_desde: ${JSON.stringify(fromDate)}`,
+      `periodo_hasta: ${JSON.stringify(toDate)}`,
+      `alcance: ${JSON.stringify(scope)}`,
+      `version_plugin: ${JSON.stringify(this.manifest.version)}`,
+      "---",
+      "",
       `# Resumen médico (${iso})`,
       `**Período:** ${periodLabel} | **Condición:** ${scope === "all" ? "Todas" : formatConditionLabel(scope, this.settings)}`,
       ""
@@ -2812,6 +2828,10 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
           : ["- Ninguna registrada"]),
         ""
       );
+    }
+
+    if (opts.includeActiveMeds !== false && unknownMeds.length) {
+      lines.push("## Medicación sin estado documentado (verificar)", ...unknownMeds.map(m => `- ${m.data.title || m.name} — ${sourceLink(m)}`), "");
     }
 
     if (opts.includeStoppedMeds) {
@@ -2828,7 +2848,7 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       lines.push(
         "## Resultados de laboratorio",
         ...(labs.length
-          ? labs.map((l) => `- **${l.data.date || "-"}** | ${l.data.biomarker || l.name}: **${l.data.value ?? "-"} ${l.data.unit || ""}** (Ref.: ${l.data.ref_min ?? ""}-${l.data.ref_max ?? ""})`)
+          ? labs.map((l) => `- **${l.data.date || "-"}** | ${l.data.biomarker || l.name}: **${l.data.value ?? "-"} ${l.data.unit || ""}** (Ref.: ${l.data.ref_min ?? "—"} a ${l.data.ref_max ?? "—"}) — ${sourceLink(l)}`)
           : ["- Ningún registro en el período seleccionado"]),
         ""
       );
@@ -2848,7 +2868,7 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       lines.push(
         "## Consultas y epicrisis",
         ...(visits.length
-          ? visits.map((v) => `- **${v.data.date || "-"}** | ${v.data.title || v.name} (${v.data.clinic || "-"}): ${v.data.summary || ""}`)
+          ? visits.map((v) => `### ${v.data.date || "Sin fecha"} — ${v.data.title || v.name}\n\nCategoría: ${v.data.category || "Sin especificar"}\n\n${v.data.summary || ""}\n\n${detail(v)}`)
           : ["- Ningún registro en el período seleccionado"]),
         ""
       );
@@ -2882,15 +2902,9 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
       );
     }
 
-    const existing = this.app.vault.getAbstractFileByPath(outPath);
-    if (existing instanceof TFile) {
-      await this.app.vault.modify(existing, lines.join("\n"));
-      this.app.workspace.getLeaf("tab").openFile(existing);
-    } else {
-      const created = await this.app.vault.create(outPath, lines.join("\n"));
-      this.app.workspace.getLeaf("tab").openFile(created);
-    }
-    new Notice(`Se generó ${iso} - Doctor Summary.md`);
+    const created = await this.app.vault.create(outPath, lines.join("\n"));
+    await this.app.workspace.getLeaf("tab").openFile(created);
+    new Notice("Se generó el resumen médico sin sobrescribir informes anteriores.");
   }
 };
 
