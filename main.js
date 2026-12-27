@@ -778,7 +778,8 @@ class HistoriaClinicaView extends ItemView {
     mobileBar.createEl("span", { text: "Historia Clínica", cls: "hd-mobile-title" });
     const mobileActions = mobileBar.createDiv({ cls: "hd-mobile-bar-actions" });
 
-    const mobAddBtn = mobileActions.createEl("button", { text: "+ Agregar", cls: "hd-btn-primary" });
+    const mobAddBtn = mobileActions.createEl("button", { cls: "hd-add-icon", attr: { "aria-label": "Agregar registro", title: "Agregar registro" } });
+    setIcon(mobAddBtn, "plus");
     mobAddBtn.addEventListener("click", () => {
       const defaultTab = this.activeTab === "flares" ? "flare" : "lab";
       new AddHealthEntryModal(this.app, this.plugin, defaultTab, async (createdPath) => {
@@ -802,6 +803,10 @@ class HistoriaClinicaView extends ItemView {
     const titleWrap = topbar.createDiv({ cls: "hd-title-wrap" });
     titleWrap.createEl("span", { text: "Historia Clínica", cls: "hd-title" });
     titleWrap.createEl("span", { text: `v${this.plugin.manifest.version}`, cls: "hd-version" });
+
+    const desktopAddBtn = titleWrap.createEl("button", { cls: "hd-add-icon", attr: { "aria-label": "Agregar registro", title: "Agregar registro" } });
+    setIcon(desktopAddBtn, "plus");
+    desktopAddBtn.addEventListener("click", () => mobAddBtn.click());
 
     const tabs = topbar.createDiv({ cls: "hd-tabs" });
     const tabDefs = [
@@ -850,16 +855,6 @@ class HistoriaClinicaView extends ItemView {
         this.app.setting.open();
         this.app.setting.openTabById(this.plugin.manifest.id);
       }
-    });
-
-    const addBtn = actions.createEl("button", { text: "+ Agregar registro", cls: "hd-btn-primary" });
-    addBtn.addEventListener("click", () => {
-      const defaultTab = this.activeTab === "flares" ? "flare" : "lab";
-      new AddHealthEntryModal(this.app, this.plugin, defaultTab, async (createdPath) => {
-        await this.loadData();
-        if (createdPath) this.selectedPath = createdPath;
-        this.render();
-      }).open();
     });
 
     const condBar = container.createDiv({ cls: "hd-cond-bar" });
