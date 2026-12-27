@@ -874,11 +874,12 @@ class HistoriaClinicaView extends ItemView {
     });
     if (!tracksCollapsed) {
     const dynamicTracks = getConfiguredTracks(this.plugin.settings);
-    const condDefs = [["all", "Todas las condiciones"], ...dynamicTracks.map((t) => [t.id, displayTrackLabel(t.label)])];
+    const condDefs = [["all", "Todas"], ...dynamicTracks.map((t) => [t.id, displayTrackLabel(t.label)])];
     for (const [cid, clabel] of condDefs) {
       const pill = condBar.createEl("button", {
         text: clabel,
-        cls: `hd-pill ${this.conditionFilter === cid ? "is-active" : ""}`
+        cls: `hd-pill ${this.conditionFilter === cid ? "is-active" : ""}`,
+        attr: { "aria-pressed": String(this.conditionFilter === cid), title: cid === "all" ? "Todas las condiciones" : clabel }
       });
       pill.addEventListener("click", () => {
         this.conditionFilter = cid;
@@ -886,10 +887,10 @@ class HistoriaClinicaView extends ItemView {
       });
     }
     const editTracksBtn = condBar.createEl("button", {
-      text: "+ Condiciones",
-      cls: "hd-pill",
-      attr: { title: "Personalizar condiciones en Configuración" }
+      cls: "hd-pill hd-track-edit",
+      attr: { title: "Personalizar condiciones en Configuración", "aria-label": "Personalizar condiciones" }
     });
+    setIcon(editTracksBtn, "plus");
     editTracksBtn.addEventListener("click", () => {
       if (this.app.setting && typeof this.app.setting.open === "function") {
         this.app.setting.open();

@@ -1215,3 +1215,15 @@
   .hd-root .hd-detail .hd-field-row-2:has(input[type="date"]), .hd-root .hd-detail .hd-dose-register-row { grid-template-columns: minmax(0, 1fr); }
   .hd-root .hd-detail input[type="date"], .hd-root .hd-detail button { min-height: 44px; }
 }
+
+/* Compact condition filters, scoped to navigation (not clinical editors). */
+.hd-root .hd-cond-bar { gap: 4px; align-items: center; min-width: 0; }
+.hd-root .hd-cond-bar > button.hd-pill { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: auto; max-width: 100%; min-width: 0; height: auto; min-height: 30px; padding: 4px 8px; border-radius: 6px; font-size: 12px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; box-shadow: none; }
+.hd-root .hd-cond-bar > button.hd-track-icon-toggle { gap: 3px; padding: 4px 6px; }
+.hd-root .hd-cond-bar .hd-track-filter-icon .svg-icon { width: 16px; height: 16px; }
+.hd-root .hd-cond-bar .hd-track-chevron .svg-icon { width: 11px; height: 11px; }
+.hd-root .hd-cond-bar > button.hd-track-edit { color: #22c55e; width: 32px; padding: 4px; }
+.theme-light .hd-root .hd-cond-bar > button.hd-track-edit { color: #15803d; }
+.hd-root .hd-cond-bar .hd-track-edit svg { width: 18px; height: 18px; stroke-width: 3; }
+.hd-root .hd-cond-bar > button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+@media (max-width: 768px), (pointer: coarse) { .hd-root .hd-cond-bar > button.hd-pill { min-height: 34px; } }
