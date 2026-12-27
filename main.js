@@ -348,7 +348,7 @@ function buildNoteMarkdown(fmObj, bodyText = "") {
   for (const [k, v] of Object.entries(fmObj)) {
     if (v === undefined || v === null || v === "") continue;
     if (Array.isArray(v)) {
-      if (["cie10", "cie10_descripcion", "cie10_estado", "cie10_fuente"].includes(k)) {
+      if (/^(cie10|cie11)(|_descripcion|_estado|_fuente|_version)$/.test(k)) {
         if (!v.length) lines.push(k + ": []");
         else { lines.push(k + ":"); for (const item of v) lines.push("  - " + JSON.stringify(String(item))); }
         continue;
@@ -372,7 +372,7 @@ function buildNoteMarkdown(fmObj, bodyText = "") {
   return lines.join("\n");
 }
 
-// CIE-10: índice local de propiedades YAML; no consulta servicios externos.
+// CIE-11: índice local de propiedades YAML; no consulta servicios externos.
 function cie10TextList(value) {
   if (Array.isArray(value)) return value.map((entry) => entry == null ? "" : String(entry).trim());
   return value == null || value === "" ? [] : [String(value).trim()];
@@ -389,12 +389,10 @@ function cie10Normalize(value) {
 
 function cie10Entries(fm) {
   if (!fm) return [];
-  return cie10TextList(fm.cie10).map((code, i) => ({
-    code: code.toUpperCase(),
-    label: cie10At(fm.cie10_descripcion, i),
-    status: cie10At(fm.cie10_estado, i),
-    source: cie10At(fm.cie10_fuente, i)
-  })).filter((entry) => entry.code && cie10Normalize(entry.status) !== "no aplicable");
+  return ["cie11","cie10"].flatMap(system=>cie10TextList(fm[system]).map((code,i)=>({
+    system,code:code.toUpperCase(),label:cie10At(fm[system+"_descripcion"],i),
+    status:cie10At(fm[system+"_estado"],i),source:cie10At(fm[system+"_fuente"],i)
+  }))).filter(entry=>entry.code&&cie10Normalize(entry.status)!=="no aplicable");
 }
 
 function cie10Match(entry, query) {
@@ -409,151 +407,40 @@ function cie10Match(entry, query) {
   });
 }
 
-// Catálogo de referencia local, independiente de las notas clínicas.
-const CIE10_ALIASES = {
-  R51: ["dolor de cabeza", "dolores de cabeza"],
-  I10: ["hipertensión arterial", "presión alta", "tensión alta"],
-  E11: ["diabetes tipo 2", "diabetes mellitus tipo 2", "diabetes mellitus no insulinodependiente"],
-  G43: ["jaqueca", "migraña"],
-  R42: ["mareos", "mareo"]
-};
-
-function cie10CompactCode(value) {
-  return cie10Normalize(value).replace(/[^a-z0-9]/g, "");
-}
-
-function cie10IndexCatalog(data) {
-  if (!data || data.schema !== 1 || !Array.isArray(data.entries) || !data.entries.length) {
-    throw new Error("Formato de catálogo CIE-10 inválido");
+// CIE-11 MMS: catálogo JSON local, sin consultas de datos clínicos a terceros.
+function cie10CompactCode(value){return cie10Normalize(value).replace(/[^a-z0-9]/g,"");}
+function cie10IndexCatalog(data){
+  if(!data||data.schema!==1||data.system!=="http://id.who.int/icd/release/11/mms"||data.edition!=="2026-01"||data.language!=="es"||!Array.isArray(data.entries)||data.entries.length<15000)throw new Error("Enfermedades y patologías — CIE-11 MMS 2026-01 en español inválido o incompleto.");
+  const seen=new Set(), index=[];
+  for(const e of data.entries){
+    if(!e||typeof e.code!=="string"||!e.code||seen.has(e.code)||typeof e.label!=="string")throw new Error("Código inválido o duplicado.");
+    seen.add(e.code);
+    if(!/^(0[1-9]|1[0-9]|2[0-2])$/.test(e.chapter)||!e.label.trim())continue;
+    const title=cie10Normalize(e.label);
+    index.push({code:e.code,label:e.label,aliases:[],title,compact:cie10CompactCode(e.code),search:title,chapter:e.chapter,catalogSource:"OMS CIE-11 MMS 2026-01 es; catálogo JSON local; "+e.uri});
   }
-  return data.entries.map(([code, label]) => {
-    if (!/^[A-Z]\d{2}(?:\.[0-9A-Z])?$/.test(code) || typeof label !== "string" || !label.trim()) {
-      throw new Error("Entrada CIE-10 inválida");
-    }
-    const aliases = (CIE10_ALIASES[code] || []).map(cie10Normalize);
-    const title = cie10Normalize(label);
-    return { code, label, aliases, title, compact: cie10CompactCode(code), search: [title, ...aliases].join(" ") };
-  });
-}
-
-function cie10SearchCatalog(index, query) {
-  const q = cie10Normalize(query).replace(/\s+/g, " ");
-  if (!q) return [];
-  const compact = cie10CompactCode(q);
-  const looksLikeCode = /^[a-z]\d{0,2}(?:[.\s]?[0-9a-z])?$/.test(q) && /\d/.test(q);
-  const tokens = q.split(" ").filter(Boolean);
-  const matches = [];
-  for (const entry of index) {
-    let rank = -1;
-    if (looksLikeCode && entry.compact === compact) rank = 0;
-    else if (entry.title === q || entry.aliases.includes(q)) rank = 1;
-    else if (looksLikeCode && entry.compact.startsWith(compact)) rank = 2;
-    else if (entry.title.startsWith(q) || entry.aliases.some(a => a.startsWith(q))) rank = 3;
-    else if (entry.search.includes(q)) rank = 4;
-    else if (tokens.every(t => entry.search.includes(t))) rank = 5;
-    if (rank >= 0) matches.push({ entry, rank });
-  }
-  return matches.sort((a,b) => a.rank - b.rank || a.entry.code.localeCompare(b.entry.code)).map(m => m.entry);
-}
-
-const CIE10_WHO_URL = "https://icd.who.int/browse10/2019/en/";
-const CIE10_DOWNLOAD_URL = "https://icdcdn.who.int/icd10/index.html";
-const CIE10_ZIP_URL = "https://icdcdn.who.int/icd10/claml/icd102019en.xml.zip";
-async function cie10ExtractZIP(buffer) {
-  const view=new DataView(buffer), bytes=new Uint8Array(buffer);
-  const u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true);
-  if(bytes.length<22||bytes.length>50*1024*1024)throw new Error("ZIP inválido o demasiado grande.");
-  let e=-1;for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--){if(u32(i)===0x06054b50&&i+22+u16(i+20)===bytes.length){e=i;break;}}
-  if(e<0||u16(e+4)!==0||u16(e+6)!==0)throw new Error("ZIP no compatible.");
-  let pos=u32(e+16);const count=u16(e+10),candidates=[];
-  for(let i=0;i<count;i++){
-    if(pos+46>bytes.length||u32(pos)!==0x02014b50)throw new Error("Directorio ZIP inválido.");
-    const n=u16(pos+28),extra=u16(pos+30),comment=u16(pos+32),next=pos+46+n+extra+comment;
-    if(next>bytes.length)throw new Error("Entrada ZIP truncada.");
-    const name=new TextDecoder().decode(bytes.slice(pos+46,pos+46+n));
-    if(/\.xml$/i.test(name)&&!name.startsWith("__MACOSX/"))candidates.push({name,flags:u16(pos+8),method:u16(pos+10),compressed:u32(pos+20),size:u32(pos+24),offset:u32(pos+42)});
-    pos=next;
-  }
-  if(candidates.length!==1)throw new Error("El ZIP debe contener un único XML. Extraelo manualmente.");
-  const c=candidates[0],o=c.offset;
-  if(c.flags&1||c.size>100*1024*1024||o+30>bytes.length||u32(o)!==0x04034b50)throw new Error("Entrada ZIP no compatible.");
-  const start=o+30+u16(o+26)+u16(o+28);
-  if(start+c.compressed>bytes.length)throw new Error("XML truncado.");
-  const compressed=bytes.slice(start,start+c.compressed);
-  let output;
-  if(c.method===0)output=compressed;
-  else if(c.method===8&&typeof DecompressionStream!=="undefined"){
-    const reader=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
-    const chunks=[];let total=0;
-    try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>c.size||total>100*1024*1024)throw new Error("Tamaño XML inesperado.");chunks.push(value);}}
-    finally{await reader.cancel().catch(()=>{});}
-    output=new Uint8Array(total);let at=0;for(const chunk of chunks){output.set(chunk,at);at+=chunk.length;}
-  }else throw new Error("Este dispositivo no admite la descompresión. Importá el XML extraído.");
-  if(output.length!==c.size)throw new Error("Tamaño XML incorrecto.");
-  return new TextDecoder("utf-8",{fatal:true}).decode(output);
-}
-async function cie10InstallOfficial(plugin,raw){
-  const index=cie10ParseOfficial(raw),path=cie10OfficialPath(plugin),adapter=plugin.app.vault.adapter;
-  const json=JSON.stringify({schema:1,system:"http://id.who.int/icd/release/10/2019",edition:"2019",language:"en",source:CIE10_ZIP_URL,kind:"local-search-index",entries:index.map(e=>[e.code,e.label])});
-  if(await adapter.exists(path)){if(await adapter.read(path)!==json)throw new Error("Ya existe un catálogo JSON diferente. No se sobrescribió.");}
-  else await adapter.write(path,json);
-  if(await adapter.read(path)!==json)throw new Error("No se pudo verificar el JSON.");
-  plugin.cie10CatalogPromise=null;return index.length;
-}
-async function cie10InstallJSON(plugin,raw){
-  const data=JSON.parse(raw);
-  const index=cie10ValidateJSON(data),path=cie10OfficialPath(plugin),adapter=plugin.app.vault.adapter;
-  if(await adapter.exists(path)){if(await adapter.read(path)!==raw)throw new Error("Ya existe otro catálogo OMS. No se sobrescribió.");}
-  else await adapter.write(path,raw);
-  if(await adapter.read(path)!==raw)throw new Error("No se pudo verificar el archivo.");
-  plugin.cie10CatalogPromise=null;return index.length;
-}
-function cie10OfficialPath(plugin) {
-  const dir=plugin.manifest.dir || (plugin.app.vault.configDir+"/plugins/"+plugin.manifest.id);
-  return normalizePath(dir+"/cie10-oms-2019.json");
-}
-function cie10ParseOfficial(raw) {
-  const doc=new DOMParser().parseFromString(raw,"application/xml");
-  if(doc.querySelector("parsererror") || doc.documentElement.localName!=="ClaML")throw new Error("Archivo ClaML inválido.");
-  const title=doc.querySelector("Title");
-  const version=title?.getAttribute("version")||"";
-  if(!/\b2019\b/.test(version))throw new Error("Se requiere un ClaML cuya versión indique 2019.");
-  const entries=[],seen=new Set();
-  for(const c of doc.getElementsByTagName("Class")){
-    const code=c.getAttribute("code")||"";
-    if(!/^[A-Z]\d{2}(?:\.[0-9A-Z])?$/.test(code))continue;
-    const rubric=Array.from(c.children).find(x=>x.localName==="Rubric"&&x.getAttribute("kind")==="preferred");
-    const label=rubric&&Array.from(rubric.children).find(x=>x.localName==="Label");
-    const text=label?.textContent?.trim();
-    if(!text||seen.has(code))continue;
-    seen.add(code);entries.push([code,text]);
-  }
-  if(entries.length<10000)throw new Error("El catálogo parece incompleto.");
-  return cie10IndexCatalog({schema:1,entries});
-}
-function cie10ValidateJSON(data){
-  if(data.system!=="http://id.who.int/icd/release/10/2019"||data.edition!=="2019"||!["en","es"].includes(data.language)||typeof data.source!=="string"||!data.source.trim())throw new Error("Identidad o procedencia del catálogo inválida.");
-  const index=cie10IndexCatalog(data);
-  if(index.length<10000||new Set(index.map(e=>e.code)).size!==index.length)throw new Error("Catálogo incompleto o con códigos duplicados.");
-  for(const e of index)e.catalogSource="CIE-10 OMS 2019; idioma "+data.language+"; procedencia declarada "+data.source;
+  if(index.length<14000)throw new Error("Catálogo clínico incompleto.");
   return index;
 }
-async function cie10LoadCatalog(plugin) {
+function cie10SearchCatalog(index,query){
+  const q=cie10Normalize(query).replace(/\s+/g," ");if(!q)return [];
+  const compact=cie10CompactCode(q),tokens=q.split(" ");
+  return index.map(e=>({e,rank:e.compact===compact?0:e.title===q?1:e.compact.startsWith(compact)&&/\d/.test(q)?2:e.title.startsWith(q)?3:e.title.includes(q)?4:tokens.every(t=>e.title.includes(t))?5:-1})).filter(x=>x.rank>=0).sort((a,b)=>a.rank-b.rank||a.e.code.localeCompare(b.e.code)).map(x=>x.e);
+}
+function cie10OfficialPath(plugin){
+  const dir=plugin.manifest.dir||(plugin.app.vault.configDir+"/plugins/"+plugin.manifest.id);
+  return normalizePath(dir+"/cie11-catalogo-es.json");
+}
+async function cie10LoadCatalog(plugin){
   if(!plugin.cie10CatalogPromise){
-    const pending=plugin.app.vault.adapter.read(cie10OfficialPath(plugin)).then(raw=>cie10ValidateJSON(JSON.parse(raw)));
-    plugin.cie10CatalogPromise=pending;
-    pending.catch(()=>{if(plugin.cie10CatalogPromise===pending)plugin.cie10CatalogPromise=null;});
-  }
-  return plugin.cie10CatalogPromise;
+    const pending=plugin.app.vault.adapter.read(cie10OfficialPath(plugin)).then(raw=>cie10IndexCatalog(JSON.parse(raw)));
+    plugin.cie10CatalogPromise=pending;pending.catch(()=>{if(plugin.cie10CatalogPromise===pending)plugin.cie10CatalogPromise=null;});
+  }return plugin.cie10CatalogPromise;
 }
 function cie10OfficialLinks(parent){
-  const row=parent.createDiv({cls:"hd-cie10-help"});
-  row.createEl("a",{text:"Consultar OMS 2019",href:CIE10_WHO_URL,attr:{target:"_blank",rel:"noopener noreferrer"}});
-  row.createSpan({text:" · "});
-  row.createEl("a",{text:"Descargar catálogo oficial",href:CIE10_DOWNLOAD_URL,attr:{target:"_blank",rel:"noopener noreferrer"}});
+  parent.createDiv({cls:"hd-cie10-help"}).createEl("a",{text:"Consultar CIE-11 OMS 2026-01 en español",href:"https://icd.who.int/browse/2026-01/mms/es",attr:{target:"_blank",rel:"noopener noreferrer"}});
 }
-
-const CIE10_FIELDS = ["cie10", "cie10_descripcion", "cie10_estado", "cie10_fuente"];
+const CIE10_FIELDS = ["cie11", "cie11_descripcion", "cie11_estado", "cie11_fuente"];
 
 function cie10Snapshot(fm) {
   return JSON.stringify(CIE10_FIELDS.map(k => fm[k] === undefined ? null : fm[k]));
@@ -565,11 +452,11 @@ function cie10EditableRows(fm) {
     if (v == null || v === "") return [];
     if (Array.isArray(v) && v.every(x => typeof x === "string")) return v.slice();
     if (typeof v === "string") return [v];
-    throw new Error("Propiedad CIE-10 no textual: " + k);
+    throw new Error("Propiedad CIE-11 no textual: " + k);
   });
   const n = lists[0].length;
   if (lists.some(a => a.length && a.length !== n) || lists[0].some(x => !x.trim())) {
-    throw new Error("Las listas CIE-10 no están alineadas. Revisá el YAML original.");
+    throw new Error("Las listas CIE-11 no están alineadas. Revisá el YAML original.");
   }
   return lists[0].map((c,i) => ({code:c, label:lists[1][i] || "", status:lists[2][i] || "", source:lists[3][i] || ""}));
 }
@@ -584,12 +471,12 @@ function renderCie10Summary(parent, fm, compact = false) {
   if (compact && !rows.length) return;
   const box = parent.createDiv({cls: compact ? "hd-cie10-inline" : "hd-cie10-assigned"});
   if (!rows.length) {
-    box.createDiv({text:"Sin clasificación CIE-10", cls:"hd-cie10-help"});
+    box.createDiv({text:"Sin clasificación CIE-11", cls:"hd-cie10-help"});
     return;
   }
   for (const entry of rows) {
     const line = box.createDiv({cls:"hd-cie10-code-row"});
-    line.createSpan({text:entry.code, cls:"hd-cie10-code"});
+    line.createSpan({text:(entry.system==="cie10"?"CIE-10 histórico · ":"CIE-11 · ")+entry.code, cls:"hd-cie10-code"});
     line.createSpan({text:entry.label || "Descripción no registrada", cls:"hd-cie10-label"});
     line.createSpan({text:(entry.status || "Sin verificar"), cls:"hd-cie10-provenance"});
   }
@@ -597,11 +484,11 @@ function renderCie10Summary(parent, fm, compact = false) {
 
 function renderCie10Field(parent, app, plugin, fm, onSave) {
   const group = parent.createDiv({cls:"hd-field-group hd-cie10-field"});
-  group.createEl("label", {text:"Clasificación CIE-10", cls:"hd-label"});
+  group.createEl("label", {text:"Clasificación CIE-11", cls:"hd-label"});
   const summary = group.createDiv();
   const redraw = () => {summary.empty(); renderCie10Summary(summary,fm);};
   redraw();
-  const button = group.createEl("button",{text:"Buscar / editar códigos CIE-10",cls:"hd-btn-secondary",attr:{type:"button"}});
+  const button = group.createEl("button",{text:"Buscar / editar códigos CIE-11",cls:"hd-btn-secondary",attr:{type:"button"}});
   button.addEventListener("click", () => {
     const expected=cie10Snapshot(fm);
     new Cie10AssignmentModal(app,plugin,fm,async rows => {
@@ -629,7 +516,7 @@ class Cie10AssignmentModal extends Modal {
     const root=this.contentEl;
     root.empty();
     root.addClass("hd-cie10-assignment");
-    root.createEl("h2",{text:"Clasificación CIE-10"});
+    root.createEl("h2",{text:"Clasificación CIE-11"});
     if(this.invalid){
       root.createDiv({text:this.invalid+" No se modificó la nota.",cls:"hd-empty"});
       return;
@@ -637,7 +524,7 @@ class Cie10AssignmentModal extends Modal {
     root.createDiv({text:"Elegí códigos correspondientes a lo documentado. Los nuevos se marcan como propuestos. El catálogo es de referencia y no confirma diagnósticos.",cls:"hd-cie10-help"});
     this.list=root.createDiv({cls:"hd-cie10-results"});
     const controls=root.createDiv({cls:"hd-actions hd-cie10-picker-controls"});
-    this.input=controls.createEl("textarea",{cls:"hd-cie10-picker-input",attr:{rows:"1",wrap:"off",dir:"ltr",placeholder:"Código o descripción…","aria-label":"Buscar CIE-10",autocomplete:"off",autocapitalize:"off",spellcheck:"false",enterkeyhint:"search"}});
+    this.input=controls.createEl("textarea",{cls:"hd-cie10-picker-input",attr:{rows:"1",wrap:"off",dir:"ltr",placeholder:"Código o descripción…","aria-label":"Buscar CIE-11",autocomplete:"off",autocapitalize:"off",spellcheck:"false",enterkeyhint:"search"}});
     const search=controls.createEl("button",{text:"Buscar",cls:"hd-btn-primary",attr:{type:"button"}});
     this.mode=root.createDiv({cls:"hd-cie10-help"});
     this.results=root.createDiv({cls:"hd-cie10-results"});
@@ -666,7 +553,7 @@ class Cie10AssignmentModal extends Modal {
       try {
         await this.onSave(this.rows.map(({code,label,status,source})=>({code,label,status,source})));
         this.close();
-      } catch(e){new Notice("No se pudo guardar CIE-10: "+(e.message||e));}
+      } catch(e){new Notice("No se pudo guardar CIE-11: "+(e.message||e));}
       finally{this.saving=false;save.disabled=false;cancel.disabled=false;}
     });
     this.drawRows();
@@ -674,7 +561,7 @@ class Cie10AssignmentModal extends Modal {
   onClose(){this.closed=true;this.contentEl.empty();}
   drawRows(){
     this.list.empty();
-    if(!this.rows.length)this.list.createDiv({text:"Sin clasificación CIE-10",cls:"hd-empty"});
+    if(!this.rows.length)this.list.createDiv({text:"Sin clasificación CIE-11",cls:"hd-empty"});
     this.rows.forEach((row,i)=>{
       const box=this.list.createDiv({cls:"hd-card hd-cie10-edit-row"});
       box.createDiv({text:row.code+" — "+(row.label||"Descripción no registrada"),cls:"hd-card-title"});
@@ -725,14 +612,14 @@ class Cie10AssignmentModal extends Modal {
       }
     }catch(e){
       if(this.closed||id!==this.searchId)return;
-      this.results.empty();this.results.createDiv({text:"Instalá el catálogo JSON OMS 2019 desde Configuración. No se utiliza el catálogo colombiano.",cls:"hd-empty"});cie10OfficialLinks(this.results);
+      this.results.empty();this.results.createDiv({text:"Importá cie11-catalogo-es.json desde Configuración.",cls:"hd-empty"});cie10OfficialLinks(this.results);
     }
   }
   choose(entry){
     if(this.rows.some((r,i)=>i!==this.editIndex&&cie10CompactCode(r.code)===cie10CompactCode(entry.code))){
       new Notice("Ese código ya está asignado.");return;
     }
-    const catalogSource=(entry.catalogSource||"OMS CIE-10 2019, índice JSON local")+"; propuesta pendiente de cotejo con navegador oficial; consulta "+todayISO();
+    const catalogSource=(entry.catalogSource||"OMS CIE-11 MMS 2026-01, índice JSON local")+"; propuesta pendiente de cotejo con navegador oficial; consulta "+todayISO();
     const row={code:entry.code,label:entry.label,status:"propuesto",source:catalogSource,catalogSource};
     if(this.editIndex>=0){
       const prev=this.rows[this.editIndex];
@@ -850,7 +737,7 @@ class HistoriaClinicaView extends ItemView {
   }
 
   render() {
-    // Never replace an active native CIE-10 editor during a background refresh.
+    // Never replace an active native CIE-11 editor during a background refresh.
     if (this.cie10EditorFocused()) return;
     const container = this.containerEl.children[1];
     container.empty();
@@ -864,7 +751,7 @@ class HistoriaClinicaView extends ItemView {
       { id: "labs", label: "Resultados de laboratorio", icon: "flask-conical" },
       { id: "visits", label: "Consultas y derivaciones", icon: "clipboard-list" },
       { id: "flares", label: "Crisis y síntomas", icon: "activity" },
-      { id: "cie10", label: "CIE-10", icon: "book-open" }
+      { id: "cie10", label: "Enfermedades y patologías", icon: "book-open" }
     ];
     const sectionLabel = this.activeTab === "labs" ? "Laboratorio" : (tabDefs.find(t => t.id === this.activeTab)?.label || "Resumen");
     const mobileBar = container.createDiv({ cls: "hd-mobile-bar" });
@@ -1068,19 +955,19 @@ class HistoriaClinicaView extends ItemView {
     // Native textarea avoids the mobile WebView search-input editing path.
     const input = controls.createEl("textarea", {
       cls: "hd-search hd-cie10-input",
-      attr: { rows: "1", wrap: "off", placeholder: "Código o descripción…", "aria-label": "Código o descripción CIE-10", dir: "ltr", inputmode: "text", enterkeyhint: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false" }
+      attr: { rows: "1", wrap: "off", placeholder: "Código o descripción…", "aria-label": "Código o descripción CIE-11", dir: "ltr", inputmode: "text", enterkeyhint: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false" }
     });
     input.value = this.cie10Query || "";
     this.cie10Input = input;
     const search = controls.createEl("button", {
       text: "Buscar",
       cls: "hd-btn-primary",
-      attr: { type: "button", title: "Buscar en el catálogo CIE-10" }
+      attr: { type: "button", title: "Buscar en el catálogo CIE-11" }
     });
     const scroll = parent.createDiv({ cls: "hd-cie10-scroll" });
-    scroll.createEl("h3", { text: "Catálogo CIE-10", cls: "hd-section-title" });
-    scroll.createDiv({ text: mobile ? "Escribí el término y tocá Buscar. El catálogo no se redibuja mientras escribís." : "Buscá por código, descripción o sinónimo.", cls: "hd-cie10-help" });
-    scroll.createDiv({ text: "CIE-10 internacional OMS 2019. Títulos del archivo oficial en su idioma original; algunos sinónimos de búsqueda en español. Verificá inclusiones y exclusiones en el navegador oficial.", cls: "hd-cie10-help" });
+    scroll.createEl("h3", { text: "Catálogo CIE-11", cls: "hd-section-title" });
+    scroll.createDiv({ text: mobile ? "Escribí el término y tocá Buscar. El catálogo no se redibuja mientras escribís." : "Buscá por código o descripción.", cls: "hd-cie10-help" });
+    scroll.createDiv({ text: "CIE-11 MMS OMS 2026-01 en español. Capítulos 01–22; enfermedades, lesiones, signos y síntomas. Verificá las reglas de codificación en la OMS.", cls: "hd-cie10-help" });
     cie10OfficialLinks(scroll);
     const refresh = scroll.createEl("button", {
       text: "Actualizar catálogo",
@@ -1099,7 +986,7 @@ class HistoriaClinicaView extends ItemView {
     const drawCatalog = () => {
       catalogResults.empty();
       if (loadError) {
-        summary.setText("Catálogo OMS 2019 no instalado o inválido. Instalá el JSON desde Configuración o importá el XML oficial para convertirlo localmente. Los registros existentes siguen disponibles.");
+        summary.setText("Catálogo CIE-11 no instalado o inválido. Importá cie11-catalogo-es.json desde Configuración. Los registros históricos siguen disponibles.");
         return;
       }
       if (!index) { summary.setText("Cargando catálogo local…"); return; }
@@ -1116,7 +1003,7 @@ class HistoriaClinicaView extends ItemView {
       for (const entry of matches.slice(0, limit)) {
         const row = catalogResults.createEl("button", { cls: "hd-card hd-cie10-record", attr: { type: "button", title: "Copiar código y descripción" } });
         const detail = row.createSpan({ cls: "hd-cie10-code-row" });
-        detail.createSpan({ text: entry.code, cls: "hd-cie10-code" });
+        detail.createSpan({ text: (entry.system==="cie10"?"CIE-10 histórico · ":"CIE-11 · ")+entry.code, cls: "hd-cie10-code" });
         detail.createSpan({ text: entry.label, cls: "hd-cie10-label" });
         detail.createSpan({ text: "Tocar para copiar código y descripción", cls: "hd-cie10-provenance" });
         row.addEventListener("click", async () => {
@@ -1140,9 +1027,9 @@ class HistoriaClinicaView extends ItemView {
         entries: record.entries.filter(entry => cie10Match(entry, appliedQuery))
       })).filter(record => record.entries.length);
       const codes = matches.reduce((total, record) => total + record.entries.length, 0);
-      recordSummary.setText(matches.length + " registro(s), " + codes + " asignación(es) CIE-10");
+      recordSummary.setText(matches.length + " registro(s), " + codes + " asignación(es) CIE-11 o CIE-10 histórica");
       if (!matches.length) {
-        results.createDiv({ text: records.length ? "No hay coincidencias en tus notas." : "Todavía no hay registros con códigos CIE-10 en la carpeta de salud.", cls: "hd-empty" });
+        results.createDiv({ text: records.length ? "No hay coincidencias en tus notas." : "Todavía no hay registros con códigos clínicos en la carpeta de salud.", cls: "hd-empty" });
         return;
       }
       for (const record of matches) {
@@ -1151,7 +1038,7 @@ class HistoriaClinicaView extends ItemView {
         row.createSpan({ text: record.date || "Sin fecha", cls: "hd-card-meta" });
         for (const entry of record.entries) {
           const detail = row.createSpan({ cls: "hd-cie10-code-row" });
-          detail.createSpan({ text: entry.code, cls: "hd-cie10-code" });
+          detail.createSpan({ text: (entry.system==="cie10"?"CIE-10 histórico · ":"CIE-11 · ")+entry.code, cls: "hd-cie10-code" });
           if (entry.label) detail.createSpan({ text: entry.label, cls: "hd-cie10-label" });
           const provenance = [entry.status || "Sin verificar", entry.source].filter(Boolean).join(" · ");
           detail.createSpan({ text: provenance, cls: "hd-cie10-provenance" });
@@ -1266,7 +1153,7 @@ class HistoriaClinicaView extends ItemView {
     }
 
     const cie10Button = parent.createEl("button", {
-      text: "Buscar por CIE-10",
+      text: "Buscar por CIE-11",
       cls: "hd-btn-secondary hd-cie10-launch",
       attr: { type: "button", title: "Buscar códigos y descripciones en los registros de salud" }
     });
@@ -1555,7 +1442,7 @@ class HistoriaClinicaView extends ItemView {
       renderCie10Field(panel,this.app,this.plugin,d,async (rows,expected)=>{
         const next=await saveCie10Assignment(this.app,item.file,expected,rows);
         Object.assign(d,next);
-        new Notice("Clasificación CIE-10 guardada y verificada.");
+        new Notice("Clasificación CIE-11 guardada y verificada.");
       });
     };
     if (d.type !== "visit") addCie10();
@@ -2227,7 +2114,7 @@ class DoctorSummaryModal extends Modal {
         this.renderForm();
       });
     });
-    new Setting(contentEl).setName("Incluir antecedentes y CIE-10").addToggle(t=>t.setValue(this.includeBackground).onChange(v=>this.includeBackground=v));
+    new Setting(contentEl).setName("Incluir antecedentes y CIE-11").addToggle(t=>t.setValue(this.includeBackground).onChange(v=>this.includeBackground=v));
     new Setting(contentEl).setName("Incluir gráficos de laboratorio").addToggle(t=>t.setValue(this.includeCharts).onChange(v=>this.includeCharts=v));
 
     const pills = contentEl.createDiv({ cls: "hd-pills" });
@@ -2715,35 +2602,21 @@ class HistoriaClinicaSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    new Setting(containerEl).setName("Clasificación internacional CIE-10").setHeading();
+    new Setting(containerEl).setName("Enfermedades y patologías — CIE-11").setHeading();
     cie10OfficialLinks(containerEl);
-    new Setting(containerEl).setName("Descargar e instalar CIE-10 OMS").setDesc("Descarga únicamente el ZIP público oficial; no transmite datos clínicos. Convierte los códigos y títulos a un índice JSON local, sin alterar sus denominaciones.").addButton(b=>b.setButtonText("Instalar").onClick(async()=>{
-      b.setDisabled(true);
-      try{
-        const response=await requestUrl({url:CIE10_ZIP_URL,method:"GET"});
-        const raw=await cie10ExtractZIP(response.arrayBuffer);
-        const count=await cie10InstallOfficial(this.plugin,raw);
-        new Notice("Catálogo OMS instalado: "+count+" códigos.");
-      }catch(e){new Notice("No se pudo instalar automáticamente: "+String(e.message||e)+". Usá la importación XML.");}
-      finally{b.setDisabled(false);}
-    }));
-    const catalogSetting=new Setting(containerEl).setName("Importar JSON o ClaML OMS 2019").setDesc("Seleccioná un JSON compatible o un XML oficial. El complemento utiliza exclusivamente el índice JSON local para buscar. No se modifica el catálogo anterior.");
-    const catalogInput=catalogSetting.controlEl.createEl("input",{attr:{type:"file",accept:".json,.xml,.claml"}});
+    const catalogSetting=new Setting(containerEl).setName("Importar catálogo JSON CIE-11").setDesc("Edición OMS 2026-01 en español. Búsqueda sin Internet; no se modifican los códigos históricos.");
+    const catalogInput=catalogSetting.controlEl.createEl("input",{attr:{type:"file",accept:".json"}});
     catalogInput.addEventListener("change",async()=>{
       const file=catalogInput.files?.[0];if(!file)return;
       catalogInput.disabled=true;
       try{
-        const raw=await file.text();
-        const count=/\.json$/i.test(file.name)?await cie10InstallJSON(this.plugin,raw):await cie10InstallOfficial(this.plugin,raw);
-        new Notice("Catálogo JSON local instalado: "+count+" códigos. Procedencia declarada por el usuario.");
+        const raw=await file.text(),index=cie10IndexCatalog(JSON.parse(raw)),path=cie10OfficialPath(this.plugin),adapter=this.app.vault.adapter;
+        if(await adapter.exists(path)){if(await adapter.read(path)!==raw)throw new Error("Ya existe un catálogo diferente. No se sobrescribió.");}
+        else await adapter.write(path,raw);
+        if(await adapter.read(path)!==raw)throw new Error("No se pudo verificar el JSON.");
+        this.plugin.cie10CatalogPromise=null;new Notice("Catálogo CIE-11 instalado: "+index.length+" categorías clínicas.");
       }catch(e){new Notice(String(e.message||e));}finally{catalogInput.disabled=false;catalogInput.value="";}
     });
-    new Setting(containerEl).setName("Otras clasificaciones oficiales").setHeading();
-    const terminologyLinks=containerEl.createDiv({cls:"hd-cie10-help"});
-    terminologyLinks.createEl("a",{text:"CIE-11 OMS — navegador en español (2026-01)",href:"https://icd.who.int/browse/2026-01/mms/es",attr:{target:"_blank",rel:"noopener noreferrer"}});
-    terminologyLinks.createEl("p",{text:"Consulta externa; aún no se almacenan códigos CIE-11 desde este navegador."});
-    terminologyLinks.createEl("a",{text:"SNOMED CT Argentina — navegador y acceso",href:"https://www.argentina.gob.ar/salud/terminologia/navegador-snomed-ct",attr:{target:"_blank",rel:"noopener noreferrer"}});
-    terminologyLinks.createEl("p",{text:"Consulta externa. La incorporación local requiere la edición licenciada; no se realizan equivalencias automáticas."});
     new Setting(containerEl).setName("Almacenamiento y carpetas").setHeading();
 
     new Setting(containerEl)
@@ -3052,9 +2925,9 @@ module.exports = class HistoriaClinicaPlugin extends Plugin {
     ];
 
     if(opts.includeBackground !== false) {
-    lines.push("## Clasificaciones CIE-10 documentadas", "Los códigos pueden corresponder a síntomas, hallazgos o diagnósticos. Una asignación propuesta no confirma un diagnóstico.", "");
-    const codes = allClinical.flatMap(i => cie10Entries(i.data).map(c => [c.code, c.label, c.status || "Sin verificar", dateOf(i) || "Sin fecha", sourceLink(i)]));
-    if (codes.length) lines.push(...table(["Código", "Descripción", "Estado", "Fecha", "Fuente"], codes));
+    lines.push("## Clasificaciones clínicas documentadas (CIE-11 y CIE-10 histórica)", "Los códigos pueden corresponder a síntomas, hallazgos o diagnósticos. Una asignación propuesta no confirma un diagnóstico.", "");
+    const codes = allClinical.flatMap(i => cie10Entries(i.data).map(c => [c.system==="cie10"?"CIE-10 histórico":"CIE-11", c.code, c.label, c.status || "Sin verificar", dateOf(i) || "Sin fecha", sourceLink(i)]));
+    if (codes.length) lines.push(...table(["Sistema", "Código", "Descripción", "Estado", "Fecha", "Fuente"], codes));
     else lines.push("No se encontraron clasificaciones en los registros incluidos.", "");
     lines.push("## Antecedentes y documentación clínica", "Transcripción de notas categorizadas; no implica confirmación ni vigencia de todos los antecedentes.", "");
     for (const [folder, label] of [["06_diagnosticos","Diagnósticos y antecedentes"],["05_cirugias","Cirugías"],["04_internaciones","Internaciones"],["09_vacunas","Vacunación"]]) {
