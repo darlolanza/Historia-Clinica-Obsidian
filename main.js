@@ -1,5 +1,5 @@
 // Historia Clínica — adaptación privada de HealthDeck (fjordor-dev), licencia MIT. Ver LICENSE.
-const { Plugin, PluginSettingTab, ItemView, Modal, Setting, Notice, TFolder, TFile, normalizePath, setIcon, Platform, parseYaml, MarkdownRenderer, Component } = require("obsidian");
+const { Plugin, PluginSettingTab, ItemView, Modal, Setting, Notice, TFolder, TFile, normalizePath, setIcon, Platform, parseYaml, MarkdownRenderer, Component, requestUrl } = require("obsidian");
 
 const VIEW_TYPE_HISTORIA_CLINICA = "historia-clinica-view";
 
@@ -458,6 +458,47 @@ function cie10SearchCatalog(index, query) {
 
 const CIE10_WHO_URL = "https://icd.who.int/browse10/2019/en/";
 const CIE10_DOWNLOAD_URL = "https://icdcdn.who.int/icd10/index.html";
+const CIE10_ZIP_URL = "https://icdcdn.who.int/icd10/claml/icd102019en.xml.zip";
+async function cie10ExtractZIP(buffer) {
+  const view=new DataView(buffer), bytes=new Uint8Array(buffer);
+  const u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true);
+  if(bytes.length<22||bytes.length>50*1024*1024)throw new Error("ZIP inválido o demasiado grande.");
+  let e=-1;for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--){if(u32(i)===0x06054b50&&i+22+u16(i+20)===bytes.length){e=i;break;}}
+  if(e<0||u16(e+4)!==0||u16(e+6)!==0)throw new Error("ZIP no compatible.");
+  let pos=u32(e+16);const count=u16(e+10),candidates=[];
+  for(let i=0;i<count;i++){
+    if(pos+46>bytes.length||u32(pos)!==0x02014b50)throw new Error("Directorio ZIP inválido.");
+    const n=u16(pos+28),extra=u16(pos+30),comment=u16(pos+32),next=pos+46+n+extra+comment;
+    if(next>bytes.length)throw new Error("Entrada ZIP truncada.");
+    const name=new TextDecoder().decode(bytes.slice(pos+46,pos+46+n));
+    if(/\.xml$/i.test(name)&&!name.startsWith("__MACOSX/"))candidates.push({name,flags:u16(pos+8),method:u16(pos+10),compressed:u32(pos+20),size:u32(pos+24),offset:u32(pos+42)});
+    pos=next;
+  }
+  if(candidates.length!==1)throw new Error("El ZIP debe contener un único XML. Extraelo manualmente.");
+  const c=candidates[0],o=c.offset;
+  if(c.flags&1||c.size>100*1024*1024||o+30>bytes.length||u32(o)!==0x04034b50)throw new Error("Entrada ZIP no compatible.");
+  const start=o+30+u16(o+26)+u16(o+28);
+  if(start+c.compressed>bytes.length)throw new Error("XML truncado.");
+  const compressed=bytes.slice(start,start+c.compressed);
+  let output;
+  if(c.method===0)output=compressed;
+  else if(c.method===8&&typeof DecompressionStream!=="undefined"){
+    const reader=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+    const chunks=[];let total=0;
+    try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>c.size||total>100*1024*1024)throw new Error("Tamaño XML inesperado.");chunks.push(value);}}
+    finally{await reader.cancel().catch(()=>{});}
+    output=new Uint8Array(total);let at=0;for(const chunk of chunks){output.set(chunk,at);at+=chunk.length;}
+  }else throw new Error("Este dispositivo no admite la descompresión. Importá el XML extraído.");
+  if(output.length!==c.size)throw new Error("Tamaño XML incorrecto.");
+  return new TextDecoder("utf-8",{fatal:true}).decode(output);
+}
+async function cie10InstallOfficial(plugin,raw){
+  const index=cie10ParseOfficial(raw),path=cie10OfficialPath(plugin),adapter=plugin.app.vault.adapter;
+  if(await adapter.exists(path)){if(await adapter.read(path)!==raw)throw new Error("Ya existe otro catálogo OMS. No se sobrescribió.");}
+  else await adapter.write(path,raw);
+  if(await adapter.read(path)!==raw)throw new Error("No se pudo verificar el archivo.");
+  plugin.cie10CatalogPromise=null;return index.length;
+}
 function cie10OfficialPath(plugin) {
   const dir=plugin.manifest.dir || (plugin.app.vault.configDir+"/plugins/"+plugin.manifest.id);
   return normalizePath(dir+"/cie10-oms-2019.xml");
@@ -2660,6 +2701,16 @@ class HistoriaClinicaSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Clasificación internacional CIE-10").setHeading();
     cie10OfficialLinks(containerEl);
+    new Setting(containerEl).setName("Descargar e instalar CIE-10 OMS").setDesc("Descarga únicamente el ZIP público oficial; no transmite datos clínicos. Conserva el XML en la carpeta local del complemento.").addButton(b=>b.setButtonText("Instalar").onClick(async()=>{
+      b.setDisabled(true);
+      try{
+        const response=await requestUrl({url:CIE10_ZIP_URL,method:"GET"});
+        const raw=await cie10ExtractZIP(response.arrayBuffer);
+        const count=await cie10InstallOfficial(this.plugin,raw);
+        new Notice("Catálogo OMS instalado: "+count+" códigos.");
+      }catch(e){new Notice("No se pudo instalar automáticamente: "+String(e.message||e)+". Usá la importación XML.");}
+      finally{b.setDisabled(false);}
+    }));
     const catalogSetting=new Setting(containerEl).setName("Importar ClaML OMS 2019").setDesc("Descargá la edición 2019 (incluye COVID-19), extraé el XML del ZIP y seleccioná el archivo. Se conserva el original local; no se publica ni se modifica el catálogo anterior.");
     const catalogInput=catalogSetting.controlEl.createEl("input",{attr:{type:"file",accept:".xml,.claml"}});
     catalogInput.addEventListener("change",async()=>{
@@ -2676,6 +2727,12 @@ class HistoriaClinicaSettingTab extends PluginSettingTab {
         new Notice("Catálogo OMS importado: "+index.length+" códigos. Procedencia declarada por el usuario.");
       }catch(e){new Notice(String(e.message||e));}finally{catalogInput.disabled=false;catalogInput.value="";}
     });
+    new Setting(containerEl).setName("Otras clasificaciones oficiales").setHeading();
+    const terminologyLinks=containerEl.createDiv({cls:"hd-cie10-help"});
+    terminologyLinks.createEl("a",{text:"CIE-11 OMS — navegador en español (2026-01)",href:"https://icd.who.int/browse/2026-01/mms/es",attr:{target:"_blank",rel:"noopener noreferrer"}});
+    terminologyLinks.createEl("p",{text:"Consulta externa; aún no se almacenan códigos CIE-11 desde este navegador."});
+    terminologyLinks.createEl("a",{text:"SNOMED CT Argentina — navegador y acceso",href:"https://www.argentina.gob.ar/salud/terminologia/navegador-snomed-ct",attr:{target:"_blank",rel:"noopener noreferrer"}});
+    terminologyLinks.createEl("p",{text:"Consulta externa. La incorporación local requiere la edición licenciada; no se realizan equivalencias automáticas."});
     new Setting(containerEl).setName("Almacenamiento y carpetas").setHeading();
 
     new Setting(containerEl)
