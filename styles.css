@@ -961,7 +961,7 @@
 }
 .hd-cie10-code-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: baseline;
   gap: 4px 8px;
   width: 100%;
@@ -971,9 +971,15 @@
 .hd-cie10-code {
   font-family: var(--font-monospace);
   font-weight: 600;
+  font-size: 0.85em;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .hd-cie10-label {
   min-width: 0;
+  white-space: normal;
+  word-break: normal;
   overflow-wrap: anywhere;
 }
 .hd-cie10-provenance {
