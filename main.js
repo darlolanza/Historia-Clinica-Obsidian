@@ -811,17 +811,32 @@ class HistoriaClinicaView extends ItemView {
     }
 
     const actions = topbar.createDiv({ cls: "hd-actions" });
-    const searchInput = actions.createEl("input", {
+    const searchWrap = actions.createDiv({ cls: "hd-search-wrap" });
+    const searchInput = searchWrap.createEl("input", {
       type: "search",
       placeholder: "Buscar registros...",
       cls: "hd-search",
       value: this.searchQuery
     });
-    searchInput.addEventListener("input", (e) => {
-      this.searchQuery = e.target.value;
-      if (this.activeTab !== "cie10") this.renderBody(mainWrap);
+    const clearSearch = searchWrap.createEl("button", {
+      cls: "hd-search-clear",
+      attr: { type: "button", title: "Limpiar búsqueda", "aria-label": "Limpiar búsqueda" }
     });
-    searchInput.hidden = this.activeTab === "cie10";
+    setIcon(clearSearch, "x");
+    const updateSearch = () => {
+      this.searchQuery = searchInput.value;
+      clearSearch.hidden = !searchInput.value;
+      if (this.activeTab !== "cie10") this.renderBody(mainWrap);
+    };
+    clearSearch.hidden = !searchInput.value;
+    searchInput.addEventListener("input", updateSearch);
+    clearSearch.addEventListener("pointerdown", e => e.preventDefault());
+    clearSearch.addEventListener("click", () => {
+      searchInput.value = "";
+      updateSearch();
+      searchInput.focus();
+    });
+    searchWrap.hidden = this.activeTab === "cie10";
 
     const exportBtn = actions.createEl("button", { text: "Resumen médico", cls: "hd-btn-secondary" });
     exportBtn.addEventListener("click", () => {

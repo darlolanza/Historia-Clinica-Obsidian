@@ -1262,3 +1262,13 @@
 @media print { .hd-summary-chart { break-inside: avoid; color: #17232d; } .hd-summary-chart svg { max-width: 100%; } .hd-summary-chart-caption { color: #52616b; } }
 
 .hd-summary-export-status { font-size: 0.85em; color: var(--text-muted); margin: 8px 0; overflow-wrap: anywhere; }
+
+/* Clear the global search without changing tabs or other filters. */
+.hd-root .hd-search-wrap { position: relative; min-width: 0; max-width: 100%; }
+.hd-root .hd-search-wrap[hidden], .hd-root .hd-search-clear[hidden] { display: none !important; }
+.hd-root .hd-search-wrap > input.hd-search { box-sizing: border-box; width: 100%; padding-inline-end: 46px; }
+.hd-root .hd-search-wrap > input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.hd-root button.hd-search-clear { position: absolute; inset-inline-end: 3px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; box-shadow: none; background: transparent; color: var(--text-muted); cursor: pointer; }
+.hd-root button.hd-search-clear svg { width: 18px; height: 18px; }
+.hd-root button.hd-search-clear:focus-visible { outline: 2px solid var(--interactive-accent); }
+@media (max-width: 768px) { .hd-root .hd-search-wrap { flex: 1 0 100%; width: 100%; } }
