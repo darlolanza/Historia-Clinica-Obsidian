@@ -1266,7 +1266,17 @@
 /* Clear the global search without changing tabs or other filters. */
 .hd-root .hd-search-wrap { position: relative; min-width: 0; max-width: 100%; }
 .hd-root .hd-search-wrap[hidden], .hd-root .hd-search-clear[hidden] { display: none !important; }
-.hd-root .hd-search-wrap > input.hd-search { box-sizing: border-box; width: 100%; padding-inline-end: 46px; }
+.hd-root .hd-search-wrap > input.hd-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 8px 46px 8px 14px;
+  border-radius: 12px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--background-modifier-form-field);
+}
 .hd-root .hd-search-wrap > input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .hd-root button.hd-search-clear { position: absolute; inset-inline-end: 3px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; box-shadow: none; background: transparent; color: var(--text-muted); cursor: pointer; }
 .hd-root button.hd-search-clear svg { width: 18px; height: 18px; }
